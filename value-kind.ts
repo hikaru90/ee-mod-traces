@@ -1,6 +1,6 @@
 import type { TraceValueChoice } from './decision-kinds'
-import type { TraceSourceRow, ValueVerdicts } from './payload'
-import { CORE_TOOL_NAMES, OPEN_VALUE_SHAPES, type OpenField } from './enums'
+import type { TraceSourceRow, ValueVerdicts } from '$lib/traces/payload'
+import { CORE_TOOL_NAMES, OPEN_VALUE_SHAPES, type OpenField } from '$lib/traces/enums'
 
 /**
  * The Jev gate for open values (plan/traces-phone-home.md T1b): before a batch is built, every

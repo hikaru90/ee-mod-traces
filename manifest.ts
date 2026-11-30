@@ -12,7 +12,8 @@ export const TRACES_OWNER_TOOLS = ['traces.settings_set', 'traces.withdraw', 'tr
  * which tool, which model, how long, what failed, on which version — never what the company did.
  * Tier A only (owner, 2026-11-25): closed sets and numbers, open values gated by Jev on the box,
  * on by default with the owner's switch in Settings → Company. A system module (self-seeded
- * active); internal: it lives in Settings → Company, never a sidebar entry.
+ * active: its id stays in modules/index.ts SYSTEM_MODULE_IDS, since the loader's `system` seeding
+ * refuses an internal module); internal: it lives in Settings → Company, never a sidebar entry.
  */
 export const tracesManifest: ModuleManifest = {
   id: TRACES_MODULE_ID,

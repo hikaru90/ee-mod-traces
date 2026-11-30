@@ -1,5 +1,5 @@
 import type { BatchState, TraceBatch, TraceStore } from './store'
-import { HUB_SPAN_KEYS } from './payload'
+import { HUB_SPAN_KEYS } from '$lib/traces/payload'
 import { TRACE_PATHS, hubAnswer, type TraceHub } from './worker'
 
 /**

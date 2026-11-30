@@ -1,11 +1,11 @@
-import type { TraceSourceRow, Withheld } from './payload'
+import type { TraceCursor, TraceSourceRow, Withheld } from '$lib/traces/payload'
 import type { VerdictCache } from './value-kind'
 
 /** The sources the exporter reads, each through its own cursor (plan/traces-phone-home.md §3). */
 export const TRACE_SOURCES = ['llm_call', 'tool_call', 'run', 'job', 'upgrade', 'module_run'] as const
 export type TraceSource = (typeof TRACE_SOURCES)[number]
 
-export type TraceCursor = { at: Date; id: string }
+export type { TraceCursor }
 
 export type TraceSettings = {
   enabled: boolean

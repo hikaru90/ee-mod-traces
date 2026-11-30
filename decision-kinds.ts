@@ -1,4 +1,4 @@
-import type { OpenField } from './enums'
+import type { OpenField } from '$lib/traces/enums'
 import { defineDecisionKind, type DecisionKindDef } from '$lib/server/decisions/kind'
 
 /**

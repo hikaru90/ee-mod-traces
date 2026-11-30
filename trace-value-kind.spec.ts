@@ -1,4 +1,4 @@
-import type { TraceSourceRow } from './payload'
+import type { TraceSourceRow } from '$lib/traces/payload'
 import { describe, expect, it, vi } from 'vitest'
 import { tracesTraceValue } from './decision-kinds'
 import { classifyOpenValues, memoryVerdictCache, openValuesOf } from './value-kind'

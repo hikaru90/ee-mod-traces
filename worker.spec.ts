@@ -1,4 +1,4 @@
-import type { TraceSourceRow } from './payload'
+import type { TraceSourceRow } from '$lib/traces/payload'
 import type { TraceCursor, TraceSource } from './store'
 import { describe, expect, it, vi } from 'vitest'
 import { memoryTraceStore } from './memory-store'

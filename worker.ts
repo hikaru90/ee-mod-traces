@@ -1,7 +1,8 @@
 import type { TraceValueChoice } from './decision-kinds'
 import type { TraceBatch, TraceCursor, TraceSource, TraceSourceReader, TraceStore } from './store'
-import { MAX_SPANS_PER_BATCH, hubTraceBatchV1, toHubSpansV1, type TraceSourceRow, type Withheld } from './payload'
+import { MAX_SPANS_PER_BATCH, hubTraceBatchV1, toHubSpansV1, type TraceSourceRow, type Withheld } from '$lib/traces/payload'
 import { TRACE_SOURCES } from './store'
+import type { TraceHub, TraceHubResponse } from '$lib/traces/transport'
 import { classifyOpenValues, openValuesOf, type OpenValue } from './value-kind'
 
 /**
@@ -32,18 +33,7 @@ export const BACKOFF_CAP_MS = 6 * 60 * 60_000
 
 export const backoffMs = (attempts: number) => Math.min(BACKOFF_BASE_MS * 2 ** Math.max(0, attempts - 1), BACKOFF_CAP_MS)
 
-export type TraceHubResponse = { status: number; text: string }
-
-/** The hub, as the box reaches it: the install's identity and transport are Contribute's (one per install). */
-export type TraceHub = {
-  config(): { ok: true } | { ok: false; message: string }
-  /** The install is registered with the hub and not refused. */
-  ready(): Promise<{ ok: true } | { ok: false; revoked: boolean; message: string }>
-  /** A signed request; throws when there is no answer. */
-  send(req: { method: 'POST' | 'DELETE'; path: string; body: string }): Promise<TraceHubResponse>
-  /** 401: the hub does not know this install (any more) — register again next tick. */
-  unauthorized(): Promise<void>
-}
+export type { TraceHub, TraceHubResponse } from '$lib/traces/transport'
 
 export type TraceWorkerDeps = {
   store: TraceStore

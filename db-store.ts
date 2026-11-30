@@ -1,5 +1,5 @@
 import type { TraceValueChoice } from './decision-kinds'
-import type { TraceSourceRow, Withheld } from './payload'
+import type { TraceSourceRow, Withheld } from '$lib/traces/payload'
 import type { BatchState, TraceBatch, TraceCursor, TraceSource, TraceSourceReader, TraceStore } from './store'
 import { randomBytes } from 'node:crypto'
 import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm'
