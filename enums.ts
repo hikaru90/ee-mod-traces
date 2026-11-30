@@ -52,7 +52,7 @@ export const KERNEL_ERROR_CODES = [
   'invalid_principal', 'turn_not_editable', 'invalid_agent', 'invalid_instructions', 'no_spend_ledger',
   'agent_acts_as_itself', 'agent_acts_as_person', 'module_use_undeclared', 'module_not_running', 'module_timeout',
   'module_protocol', 'module_no_person', 'module_unreceipted', 'module_sharing_not_accepted',
-  'module_needs_admin_click', 'hub_unavailable', 'data_not_found', 'data_conflict', 'data_quota',
+  'module_needs_admin_click', 'hub_unavailable', 'data_not_found', 'data_conflict', 'data_quota', 'port_unavailable',
 ] as const satisfies readonly KernelErrorCode[]
 type MissingKernelCode = Exclude<KernelErrorCode, (typeof KERNEL_ERROR_CODES)[number]>
 const kernelCodesComplete: [MissingKernelCode] extends [never] ? true : MissingKernelCode = true
