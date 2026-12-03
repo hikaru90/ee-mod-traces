@@ -7,59 +7,65 @@
   import { resolve } from '$app/paths'
   import ErrorNotice from '$lib/components/error-notice.svelte'
   import { Button } from '$lib/components/ui/button'
+  import { m } from '$lib/paraglide/messages.js'
 
   /** What was sent (plan/traces-phone-home.md §4): every batch, its exact JSON, and the owner's withdraw. */
   let { data, form }: PageProps<typeof load, typeof actions> = $props()
   const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
   const when = (iso: string | null) => (iso ? dateFmt.format(new Date(iso)) : '—')
-  const STATE_WORDS = { pending: 'Waiting', sent: 'Sent', failed: 'Refused by the hub', withdrawn: 'Deleted from the hub' } as const
+  const STATE_WORDS = {
+    pending: () => m.traces_state_pending(),
+    sent: () => m.traces_state_sent(),
+    failed: () => m.traces_state_failed(),
+    withdrawn: () => m.traces_state_withdrawn(),
+  } as const
 </script>
 
 <svelte:head>
-  <title>{docTitle('What was sent', 'Settings')}</title>
+  <title>{docTitle(m.traces_what_was_sent(), m.wish_area_settings())}</title>
 </svelte:head>
 
 <div class="space-y-4">
   <div>
-    <a class="text-xs underline" href={resolve('/settings/company')}>← Company</a>
-    <h2 class="mt-1 text-base font-semibold tracking-tight">What was sent</h2>
+    <a class="text-xs underline" href={resolve('/settings/company')}>{m.traces_back_company()}</a>
+    <h2 class="mt-1 text-base font-semibold tracking-tight">{m.traces_what_was_sent()}</h2>
     <p class="text-xs text-foreground/60">
-      Every batch of product signals this box sent the eigenEnterprise makers, exactly as sent.
+      {m.traces_sent_intro()}
     </p>
   </div>
 
   {#if data.canWithdraw && data.batches.some((b) => b.state === 'sent')}
     <form method="post" action="?/withdraw" use:enhance>
-      <Button type="submit" size="sm" variant="outline" data-testid="signals-withdraw-all">Delete everything sent from the hub</Button>
+      <Button type="submit" size="sm" variant="outline" data-testid="signals-withdraw-all">{m.traces_withdraw_all()}</Button>
     </form>
   {/if}
   {#if form && 'error' in form}
-    <ErrorNotice class="text-xs" error={form.error} agent={form.agent ?? null} attempted="Deleting product signals from the makers’ hub" />
+    <ErrorNotice class="text-xs" error={form.error} agent={form.agent ?? null} attempted={m.traces_attempted_withdraw()} />
   {/if}
 
   {#if data.batches.length === 0}
-    <p class="text-sm text-foreground/60" data-testid="signals-none">Nothing sent yet.</p>
+    <p class="text-sm text-foreground/60" data-testid="signals-none">{m.traces_nothing_sent()}</p>
   {:else}
     <table class="w-full text-left text-xs" data-testid="signals-batches">
       <thead class="text-foreground/60">
-        <tr><th class="py-1">Made</th><th>State</th><th>Signals</th><th>Withheld</th><th></th></tr>
+        <tr><th class="py-1">{m.traces_col_made()}</th><th>{m.traces_col_state()}</th><th>{m.traces_col_signals()}</th><th>{m.traces_col_withheld()}</th><th></th></tr>
       </thead>
       <tbody>
         {#each data.batches as b (b.id)}
           <tr class="border-t border-border">
             <td class="py-1">{when(b.createdAt)}</td>
-            <td>{STATE_WORDS[b.state]}{#if b.lastError}<span class="block text-foreground/60 [overflow-wrap:anywhere]">{b.lastError}</span>{/if}</td>
+            <td>{STATE_WORDS[b.state]()}{#if b.lastError}<span class="block text-foreground/60 [overflow-wrap:anywhere]">{b.lastError}</span>{/if}</td>
             <td>{b.spanCount}</td>
             <td>{b.withheldCount}</td>
             <td class="space-x-2 text-right">
               <a
                 href={`${resolve('/(nucleus)/settings/company/signals')}?batch=${encodeURIComponent(b.id)}`}
-                class="underline">Open</a
+                class="underline">{m.traces_open()}</a
               >
               {#if data.canWithdraw && b.state === 'sent'}
                 <form method="post" action="?/withdraw" class="inline" use:enhance>
                   <input type="hidden" name="batch" value={b.id} />
-                  <button type="submit" class="underline">Delete from hub</button>
+                  <button type="submit" class="underline">{m.traces_delete_from_hub()}</button>
                 </form>
               {/if}
             </td>
@@ -71,10 +77,10 @@
 
   {#if data.open}
     <section class="space-y-2 rounded-lg border border-border p-3" data-testid="signals-open">
-      <h3 class="text-sm font-medium">Batch {data.open.id}</h3>
+      <h3 class="text-sm font-medium">{m.traces_batch({ id: data.open.id })}</h3>
       {#if data.open.withheld.length > 0}
         <p class="text-xs text-foreground/70">
-          Not sent (could not be checked): {data.open.withheld.map((w) => `${w.field} “${w.value}”`).join(', ')}
+          {m.traces_not_sent_withheld({ list: data.open.withheld.map((w) => `${w.field} “${w.value}”`).join(', ') })}
         </p>
       {/if}
       <pre class="max-h-[28rem] overflow-auto rounded bg-foreground/[0.04] p-2 text-xs">{JSON.stringify(data.open.body, null, 2)}</pre>

@@ -3,6 +3,7 @@
   import { resolve } from '$app/paths'
   import ErrorNotice from '$lib/components/error-notice.svelte'
   import type { AgentReport } from '$lib/errors/agent-report'
+  import { m } from '$lib/paraglide/messages.js'
   import type { SignalsNotice } from '../../service'
 
   /**
@@ -34,13 +35,13 @@
       <span class="min-w-0">{data.notice.sentence}</span>
     </span>
     <span class="flex shrink-0 items-center gap-1.5">
-      <a href={resolve('/settings/company')} class={softPill} data-testid="dashboard-signals-open">Settings</a>
+      <a href={resolve('/settings/company')} class={softPill} data-testid="dashboard-signals-open">{m.wish_area_settings()}</a>
       <form method="POST" action="?/signalsNoticeSeen" use:enhance>
-        <button type="submit" class={inkPill} data-testid="dashboard-signals-seen">Got it</button>
+        <button type="submit" class={inkPill} data-testid="dashboard-signals-seen">{m.coworkers_notice_seen()}</button>
       </form>
     </span>
   </div>
   {#if form?.error}
-    <ErrorNotice class="px-4 text-xs" error={form.error} agent={form.agent ?? null} attempted="Marking the product signals notice seen" />
+    <ErrorNotice class="px-4 text-xs" error={form.error} agent={form.agent ?? null} attempted={m.traces_attempted_notice_seen()} />
   {/if}
 {/if}
