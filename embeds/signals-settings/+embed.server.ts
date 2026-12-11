@@ -1,7 +1,8 @@
-import type { Actions, PageServerLoad } from '$lib/module-kit/types'
+import type { Actions, PageServerLoad } from 'eigen-sdk/official/ui/types'
 import { fail } from '@sveltejs/kit'
-import { requireCapability } from '$lib/server/auth/require-capability'
-import { errorReport, refusalReport } from '$lib/server/errors/report'
+import { pageHost } from 'eigen-sdk/official'
+import { tracesContext } from '../../context'
+import { requireCompanyManager } from '../../members'
 import { settingsGet, settingsSet, TracesError } from '../../service'
 
 /**
@@ -14,24 +15,25 @@ const REASON = 'Only the owner or an admin can change the company name and logo.
 const ATTEMPTED = 'Turning product signals to the makers on or off (Settings → Company)'
 const WHERE = 'settingsSet (modules/traces/service.ts, the traces.settings_set tool)'
 
-const tracesDeps = async () => (await import('../../live')).tracesDeps()
+const tracesDeps = async () => (await import('../../live')).tracesDeps(tracesContext())
 
 export const load: PageServerLoad = async ({ locals }) => {
-  const { role } = await requireCapability(locals, 'company.manage', REASON)
+  const { role } = await requireCompanyManager(locals, REASON)
   return { status: await settingsGet(await tracesDeps()), canSwitch: role === 'owner' }
 }
 
 export const actions: Actions = {
   setSignals: async ({ locals, request }) => {
-    const { user, role } = await requireCapability(locals, 'company.manage', REASON)
+    const { user, role } = await requireCompanyManager(locals, REASON)
     const form = await request.formData()
     const enabled = form.get('enabled')
     if (enabled !== 'on' && enabled !== 'off')
       return fail(400, {
         action: 'setSignals',
-        ...refusalReport('Choose on or off.', {
+        ...pageHost().errorReport(new Error('Choose on or off.'), {
           attempted: ATTEMPTED,
           input: { enabled },
+          plain: () => 'Choose on or off.',
           nextSteps: [`${WHERE} refused the request before anything was saved; the sentence says why.`],
         }),
       })
@@ -43,7 +45,7 @@ export const actions: Actions = {
         console.error('[settings/company] setSignals failed', err)
         return fail(err.code === 'forbidden' ? 403 : 502, {
           action: 'setSignals',
-          ...errorReport(err, {
+          ...pageHost().errorReport(err, {
             attempted: ATTEMPTED,
             input,
             plain: () => err.message,

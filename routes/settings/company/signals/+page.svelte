@@ -1,16 +1,14 @@
 <script lang="ts">
-  /* eslint-disable svelte/no-navigation-without-resolve -- opening a batch is resolve() + a query string */
+  /* eslint-disable svelte/no-navigation-without-resolve -- the app has no base path (svelte.config.js paths): these are the resolved paths (+ a query string) */
   import type { load, actions } from './+page.server'
-  import type { PageProps } from '$lib/module-kit/types'
-  import { docTitle } from '$lib/shell/title'
-  import { enhance } from '$app/forms'
-  import { resolve } from '$app/paths'
-  import ErrorNotice from '$lib/components/error-notice.svelte'
-  import { Button } from '$lib/components/ui/button'
-  import { m } from '$lib/paraglide/messages.js'
+  import { messageFns } from 'eigen-sdk/official'
+  import { Button, docTitle, enhance, ErrorNotice, uiLocale, type PageProps } from 'eigen-sdk/official/ui'
+  import { tracesMessages } from '../../../../messages'
 
   /** What was sent (plan/traces-phone-home.md §4): every batch, its exact JSON, and the owner's withdraw. */
   let { data, form }: PageProps<typeof load, typeof actions> = $props()
+  // The module's own strings (messages.ts), in the page's UI language.
+  const m = messageFns(tracesMessages, uiLocale)
   const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
   const when = (iso: string | null) => (iso ? dateFmt.format(new Date(iso)) : '—')
   const STATE_WORDS = {
@@ -27,7 +25,7 @@
 
 <div class="space-y-4">
   <div>
-    <a class="text-xs underline" href={resolve('/settings/company')}>{m.traces_back_company()}</a>
+    <a class="text-xs underline" href="/settings/company">{m.traces_back_company()}</a>
     <h2 class="mt-1 text-base font-semibold tracking-tight">{m.traces_what_was_sent()}</h2>
     <p class="text-xs text-foreground/60">
       {m.traces_sent_intro()}
@@ -59,7 +57,7 @@
             <td>{b.withheldCount}</td>
             <td class="space-x-2 text-right">
               <a
-                href={`${resolve('/(nucleus)/settings/company/signals')}?batch=${encodeURIComponent(b.id)}`}
+                href={`/settings/company/signals?batch=${encodeURIComponent(b.id)}`}
                 class="underline">{m.traces_open()}</a
               >
               {#if data.canWithdraw && b.state === 'sent'}

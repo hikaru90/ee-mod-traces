@@ -1,5 +1,4 @@
-import type { OpenField } from '$lib/traces/enums'
-import { defineDecisionKind, type DecisionKindDef } from '$lib/server/decisions/kind'
+import type { DecisionKindSpec, OpenField } from 'eigen-sdk/official'
 
 /**
  * The traces decision kind (plan/traces-phone-home.md T1b, owner 2026-11-25): a value in a usage
@@ -11,6 +10,9 @@ import { defineDecisionKind, type DecisionKindDef } from '$lib/server/decisions/
  * Enforced from the start: there is no current judge, and nothing is acted on but the export,
  * whose failure mode is "not sent". The log keeps the field and the value (local to the box:
  * it is the company's own trace).
+ *
+ * A plain spec (contracts/sdk/official/decisions.ts): the core's catalog (modules/decision-kinds.ts)
+ * makes it a kind with defineDecisionKind; live.ts asks it through ctx.decisions.
  */
 
 export type TraceValueInput = { field: OpenField; value: string }
@@ -22,7 +24,7 @@ const FIELD_WORDS: Record<OpenField, string> = {
   model: 'the id of the AI model a call was routed to',
 }
 
-export const TRACE_VALUE_DEF: DecisionKindDef<TraceValueInput, TraceValueChoice> = {
+export const TRACE_VALUE_DEF: DecisionKindSpec<TraceValueInput, TraceValueChoice> = {
   id: 'traces.trace_value',
   module: 'traces',
   title: 'Is this trace value usage metadata or company content?',
@@ -41,4 +43,3 @@ export const TRACE_VALUE_DEF: DecisionKindDef<TraceValueInput, TraceValueChoice>
   logInput: (i) => ({ field: i.field, value: i.value }),
 }
 
-export const tracesTraceValue = defineDecisionKind(TRACE_VALUE_DEF)

@@ -1,7 +1,8 @@
-import type { Actions, PageServerLoad } from '$lib/module-kit/types'
+import type { Actions, PageServerLoad } from 'eigen-sdk/official/ui/types'
 import { fail } from '@sveltejs/kit'
-import { requireCapability } from '$lib/server/auth/require-capability'
-import { errorReport } from '$lib/server/errors/report'
+import { pageHost } from 'eigen-sdk/official'
+import { tracesContext } from '../../../../context'
+import { requireCompanyManager } from '../../../../members'
 import { sentGet, sentList, TracesError, withdraw } from '../../../../service'
 
 /**
@@ -11,10 +12,10 @@ import { sentGet, sentList, TracesError, withdraw } from '../../../../service'
  */
 
 const REASON = 'Only the owner or an admin can see what this box sent the makers.'
-const tracesDeps = async () => (await import('../../../../live')).tracesDeps()
+const tracesDeps = async () => (await import('../../../../live')).tracesDeps(tracesContext())
 
 export const load = (async ({ locals, url }) => {
-  const { role } = await requireCapability(locals, 'company.manage', REASON)
+  const { role } = await requireCompanyManager(locals, REASON)
   const deps = await tracesDeps()
   const id = url.searchParams.get('batch')
   let open = null
@@ -30,7 +31,7 @@ export const load = (async ({ locals, url }) => {
 
 export const actions = {
   withdraw: async ({ locals, request }) => {
-    const { user, role } = await requireCapability(locals, 'company.manage', REASON)
+    const { user, role } = await requireCompanyManager(locals, REASON)
     const raw = (await request.formData()).get('batch')
     const batchId = typeof raw === 'string' && raw !== '' ? raw : null
     try {
@@ -39,7 +40,7 @@ export const actions = {
       if (!(err instanceof TracesError)) throw err
       return fail(err.code === 'forbidden' ? 403 : err.code === 'not_found' ? 404 : 502, {
         action: 'withdraw',
-        ...errorReport(err, {
+        ...pageHost().errorReport(err, {
           attempted: 'Deleting product signals from the makers’ hub (Settings → Company → What was sent)',
           input: { batchId },
           plain: () => err.message,

@@ -1,8 +1,9 @@
-import type { TraceCursor, TraceSourceRow, Withheld } from '$lib/traces/payload'
+import type { TraceCursor, TraceSourceName, TraceSourceRows } from 'eigen-sdk/official'
+import type { Withheld } from './spans'
 import type { VerdictCache } from './value-kind'
 
 /** The sources the exporter reads, each through its own cursor (plan/traces-phone-home.md §3). */
-export const TRACE_SOURCES = ['llm_call', 'tool_call', 'run', 'job', 'upgrade', 'module_run'] as const
+export const TRACE_SOURCES = ['llm_call', 'tool_call', 'run', 'job', 'upgrade', 'module_run'] as const satisfies readonly TraceSourceName[]
 export type TraceSource = (typeof TRACE_SOURCES)[number]
 
 export type { TraceCursor }
@@ -62,4 +63,4 @@ export type TraceStore = {
 }
 
 /** Rows of one source after its cursor, oldest first, settled before `until` (late commits are not missed). */
-export type TraceSourceReader = (source: TraceSource, after: TraceCursor, until: Date, limit: number) => Promise<Array<TraceSourceRow & { cursor: TraceCursor }>>
+export type TraceSourceReader = (source: TraceSource, after: TraceCursor, until: Date, limit: number) => Promise<TraceSourceRows>

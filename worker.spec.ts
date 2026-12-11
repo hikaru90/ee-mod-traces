@@ -1,7 +1,8 @@
-import type { TraceSourceRow } from '$lib/traces/payload'
+import type { TraceSourceRow } from 'eigen-sdk/official'
 import type { TraceCursor, TraceSource } from './store'
 import { describe, expect, it, vi } from 'vitest'
 import { memoryTraceStore } from './memory-store'
+import { TEST_VOCABULARY } from './testing'
 import { backoffMs, BUILD_EVERY_MS, REVOKED, runTraceTick, SETTLE_MS, TRACE_PATHS, type TraceHub, type TraceWorkerDeps } from './worker'
 
 const T0 = new Date('2026-11-20T10:00:00Z')
@@ -45,6 +46,7 @@ function deps(over: Partial<TraceWorkerDeps> & { clock?: { t: Date } } = {}) {
     read: table([]),
     hub: hub(),
     decide: vi.fn(async () => 'usage_meta' as const),
+    vocabulary: TEST_VOCABULARY,
     appVersion: '0.5.47',
     eeVersion: null,
     now: () => clock.t,

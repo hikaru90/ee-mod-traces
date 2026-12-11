@@ -4,11 +4,17 @@ const { roleMock, deps } = vi.hoisted(() => ({
   roleMock: vi.fn(async (_id: string): Promise<string | null> => 'admin'),
   deps: { current: null as unknown },
 }))
-vi.mock('$lib/server/auth/user-role', () => ({ getUserRole: roleMock }))
 vi.mock('../../live', () => ({ tracesDeps: async () => deps.current }))
 
+import { officialTestContext } from 'eigen-sdk/official/test-kernel'
+import type { MemberRole } from 'eigen-sdk/official'
+import { bindTracesContext } from '../../context'
 import { memoryTraceStore } from '../../memory-store'
+import { bindTestPageHost } from '../../testing'
 import { actions, load } from './+embed.server'
+
+bindTracesContext(officialTestContext({ moduleId: 'traces' }))
+bindTestPageHost((id) => roleMock(id) as Promise<MemberRole | null>)
 
 const HUB_NOT_CONFIGURED = 'CONTRIBUTE_HUB_URL is not set'
 

@@ -1,6 +1,7 @@
-import type { TraceSourceRow } from '$lib/traces/payload'
+import type { TraceSourceRow } from 'eigen-sdk/official'
 import { describe, expect, it, vi } from 'vitest'
-import { tracesTraceValue } from './decision-kinds'
+import { TRACE_VALUE_DEF } from './decision-kinds'
+import { TEST_VOCABULARY } from './testing'
 import { classifyOpenValues, memoryVerdictCache, openValuesOf } from './value-kind'
 
 const at = new Date('2026-11-20T10:00:00Z')
@@ -9,12 +10,12 @@ const llm = (model: string): TraceSourceRow => ({ source: 'llm_call', localId: m
 
 describe('traces.trace_value (plan/traces-phone-home.md T1b)', () => {
   it('is an enforced kind with the closed set usage_meta | personal_or_content', () => {
-    expect(tracesTraceValue.choices).toEqual(['usage_meta', 'personal_or_content'])
-    expect(tracesTraceValue.status).toBe('enforced')
+    expect(TRACE_VALUE_DEF.choices).toEqual(['usage_meta', 'personal_or_content'])
+    expect(TRACE_VALUE_DEF.status).toBe('enforced')
   })
 
   it('asks only about values outside our closed sets, each distinct value once', () => {
-    const pairs = openValuesOf([tool('memory.list_tasks'), tool('acme.sync'), tool('acme.sync'), llm('x/y'), llm('x/y')])
+    const pairs = openValuesOf([tool('memory.list_tasks'), tool('acme.sync'), tool('acme.sync'), llm('x/y'), llm('x/y')], TEST_VOCABULARY.coreToolNames)
     expect(pairs).toEqual([
       { field: 'tool', value: 'acme.sync' },
       { field: 'model', value: 'x/y' },

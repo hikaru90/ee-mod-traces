@@ -1,11 +1,9 @@
 <script lang="ts">
+  /* eslint-disable svelte/no-navigation-without-resolve -- the app has no base path (svelte.config.js paths), so these are the resolved paths */
   import type { TracesSettingsView } from '../../service'
-  import { enhance } from '$app/forms'
-  import { resolve } from '$app/paths'
-  import ErrorNotice from '$lib/components/error-notice.svelte'
-  import { Button } from '$lib/components/ui/button'
-  import type { AgentReport } from '$lib/errors/agent-report'
-  import { m } from '$lib/paraglide/messages.js'
+  import { messageFns, type PageAgentReport } from 'eigen-sdk/official'
+  import { Button, enhance, ErrorNotice, uiLocale } from 'eigen-sdk/official/ui'
+  import { tracesMessages } from '../../messages'
 
   /**
    * Settings → Company (plan/traces-phone-home.md §4): the box tells the eigenEnterprise makers
@@ -17,9 +15,12 @@
    */
   type Props = {
     data: { status: TracesSettingsView; canSwitch: boolean }
-    form: { error?: string; agent?: AgentReport; ok?: boolean } | null
+    form: { error?: string; agent?: PageAgentReport; ok?: boolean } | null
   }
   let { data, form }: Props = $props()
+
+  // The module's own strings (messages.ts), in the page's UI language.
+  const m = messageFns(tracesMessages, uiLocale)
   const status = $derived(data.status)
   const canSwitch = $derived(data.canSwitch)
   const result = $derived(form)
@@ -51,7 +52,7 @@
     <p class="mt-1 text-foreground/70 [overflow-wrap:anywhere]" data-testid="signals-fields">{status.fields.join(' · ')}</p>
     <p class="mt-2 text-foreground/60">
       {m.traces_fields_note()}
-      <a class="underline" href={resolve('/settings/company/signals')} data-testid="signals-sent-link">{m.traces_what_was_sent()}</a>
+      <a class="underline" href="/settings/company/signals" data-testid="signals-sent-link">{m.traces_what_was_sent()}</a>
     </p>
   </div>
 

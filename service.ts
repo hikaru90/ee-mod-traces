@@ -1,5 +1,5 @@
 import type { BatchState, TraceBatch, TraceStore } from './store'
-import { HUB_SPAN_KEYS } from '$lib/traces/payload'
+import { SPAN_FIELDS } from './spans'
 import { TRACE_PATHS, hubAnswer, type TraceHub } from './worker'
 
 /**
@@ -85,7 +85,7 @@ export async function settingsGet(d: TracesDeps): Promise<TracesSettingsView> {
     lastSentAt: iso(s.lastSentAt),
     lastError: s.lastError,
     updatedAt: s.updatedAt.toISOString(),
-    fields: HUB_SPAN_KEYS,
+    fields: SPAN_FIELDS,
   }
 }
 

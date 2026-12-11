@@ -1,8 +1,8 @@
 import type { TraceValueChoice } from './decision-kinds'
 import type { TraceBatch, TraceCursor, TraceSource, TraceSourceReader, TraceStore } from './store'
-import { MAX_SPANS_PER_BATCH, hubTraceBatchV1, toHubSpansV1, type TraceSourceRow, type Withheld } from '$lib/traces/payload'
+import { MAX_SPANS_PER_BATCH, type BoxTraceVocabulary, type TraceHub, type TraceHubResponse, type TraceSourceRow } from 'eigen-sdk/official'
+import { toHubSpansV1, traceWireOf, type Withheld } from './spans'
 import { TRACE_SOURCES } from './store'
-import type { TraceHub, TraceHubResponse } from '$lib/traces/transport'
 import { classifyOpenValues, openValuesOf, type OpenValue } from './value-kind'
 
 /**
@@ -33,13 +33,15 @@ export const BACKOFF_CAP_MS = 6 * 60 * 60_000
 
 export const backoffMs = (attempts: number) => Math.min(BACKOFF_BASE_MS * 2 ** Math.max(0, attempts - 1), BACKOFF_CAP_MS)
 
-export type { TraceHub, TraceHubResponse } from '$lib/traces/transport'
+export type { TraceHub, TraceHubResponse } from 'eigen-sdk/official'
 
 export type TraceWorkerDeps = {
   store: TraceStore
   read: TraceSourceReader
   hub: TraceHub
   decide: (v: OpenValue) => Promise<TraceValueChoice>
+  /** The core's closed sets (ctx.traces.vocabulary()). */
+  vocabulary: BoxTraceVocabulary
   appVersion: string
   eeVersion: string | null
   now: () => Date
@@ -83,10 +85,10 @@ export async function buildBatch(d: TraceWorkerDeps): Promise<TraceBatch | null>
   }
   if (rows.length === 0) return null
   const settings = await d.store.settings()
-  const gate = await classifyOpenValues(openValuesOf(rows), { cache: d.store.verdicts, decide: d.decide, now: d.now })
-  const { spans, withheld } = toHubSpansV1(rows, { appVersion: d.appVersion, eeVersion: d.eeVersion, salt: settings.salt, values: gate.verdicts })
+  const gate = await classifyOpenValues(openValuesOf(rows, d.vocabulary.coreToolNames), { cache: d.store.verdicts, decide: d.decide, now: d.now })
+  const { spans, withheld } = toHubSpansV1(rows, { appVersion: d.appVersion, eeVersion: d.eeVersion, salt: settings.salt, values: gate.verdicts, vocabulary: d.vocabulary })
   const id = d.newId()
-  const body = hubTraceBatchV1.parse({ v: 1, batch_id: id, spans })
+  const body = traceWireOf(d.vocabulary).batch.parse({ v: 1, batch_id: id, spans })
   const seen = new Set<string>()
   const all: Withheld[] = withheld.filter((w) => {
     const k = `${w.field}\u0000${w.value}`

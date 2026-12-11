@@ -1,6 +1,6 @@
 import type { TracesDeps } from './service'
 import { describe, expect, it, vi } from 'vitest'
-import type { ToolContext } from '$lib/kernel/types'
+import type { ToolContext } from 'eigen-sdk/official'
 import { TRACES_TOOL_NAMES } from './manifest'
 import { memoryTraceStore } from './memory-store'
 import { createTracesTools } from './tools'

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { ToolContext, ToolDescriptor } from '$lib/kernel/types'
+import type { ToolContext, ToolDescriptor } from 'eigen-sdk/official'
 import { TRACES_MODULE_ID } from './manifest'
 import { noticeGet, noticeSeen, sentGet, sentList, settingsGet, settingsSet, withdraw, TracesError, type TracesActor, type TracesDeps } from './service'
 
@@ -19,22 +19,12 @@ const setInput = z
   .strict()
 const withdrawInput = z.object({ batch_id: z.uuid().nullable().default(null).describe('one batch, or null for everything sent') }).strict()
 
-async function liveDeps(): Promise<TracesDeps> {
-  const { tracesDeps } = await import('./live')
-  return tracesDeps()
-}
-
 /** A person's company role, read now (kernel roles carry no `owner`: an owner is an admin to the registry). */
 export type RoleOf = (userId: string) => Promise<string | null>
 
-async function liveRoleOf(userId: string): Promise<string | null> {
-  const { getUserRole } = await import('$lib/server/auth/user-role')
-  return getUserRole(userId)
-}
-
-export function createTracesTools(opts: { deps?: () => Promise<TracesDeps>; roleOf?: RoleOf } = {}): ToolDescriptor[] {
-  const deps = opts.deps ?? liveDeps
-  const roleOf = opts.roleOf ?? liveRoleOf
+/** `deps`: the live wiring (official.ts: live.ts over the module context); `roleOf`: core auth (authOf(ctx).roleOf). */
+export function createTracesTools(opts: { deps: () => Promise<TracesDeps>; roleOf: RoleOf }): ToolDescriptor[] {
+  const { deps, roleOf } = opts
   /** The acting person; the owner-only checks in service.ts use their real role. */
   const actorOf = async (ctx: ToolContext): Promise<TracesActor> => {
     if (ctx.principal.kind !== 'human') throw new TracesError('forbidden', 'A person (the owner) decides this, not the agent on its own.')

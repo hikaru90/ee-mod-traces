@@ -4,8 +4,11 @@ import { render } from 'vitest-browser-svelte'
 import { page } from 'vitest/browser'
 import SignalsCard from './+embed.svelte'
 
-vi.mock('$app/forms', () => ({ enhance: () => ({ destroy: () => undefined }) }))
-vi.mock('$app/paths', () => ({ resolve: (path: string) => path }))
+// The UI kit's enhance (SvelteKit's, through the SDK) is a no-op here: the specs read markup, they post nothing.
+vi.mock('eigen-sdk/official/ui', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  enhance: () => ({ destroy: () => undefined }),
+}))
 
 const status = (over: Partial<TracesSettingsView> = {}): TracesSettingsView => ({
   enabled: true,

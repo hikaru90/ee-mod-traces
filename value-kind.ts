@@ -1,6 +1,6 @@
 import type { TraceValueChoice } from './decision-kinds'
-import type { TraceSourceRow, ValueVerdicts } from '$lib/traces/payload'
-import { CORE_TOOL_NAMES, OPEN_VALUE_SHAPES, type OpenField } from '$lib/traces/enums'
+import { OPEN_VALUE_SHAPES, type OpenField, type TraceSourceRow } from 'eigen-sdk/official'
+import type { ValueVerdicts } from './spans'
 
 /**
  * The Jev gate for open values (plan/traces-phone-home.md T1b): before a batch is built, every
@@ -26,8 +26,8 @@ export type ValueGateDeps = {
 
 export const valueKey = (v: OpenValue) => `${v.field}\u0000${v.value}`
 
-/** The distinct open values of the rows (closed-set and wrongly shaped values are never asked about). */
-export function openValuesOf(rows: readonly TraceSourceRow[]): OpenValue[] {
+/** The distinct open values of the rows (closed-set and wrongly shaped values are never asked about; `coreToolNames`: the core's, ctx.traces.vocabulary()). */
+export function openValuesOf(rows: readonly TraceSourceRow[], coreToolNames: ReadonlySet<string>): OpenValue[] {
   const seen = new Map<string, OpenValue>()
   const add = (field: OpenField, value: string) => {
     if (!OPEN_VALUE_SHAPES[field].test(value)) return
@@ -35,7 +35,7 @@ export function openValuesOf(rows: readonly TraceSourceRow[]): OpenValue[] {
     if (!seen.has(valueKey(v))) seen.set(valueKey(v), v)
   }
   for (const r of rows) {
-    if (r.source === 'tool_call' && !CORE_TOOL_NAMES.has(r.tool)) add('tool', r.tool)
+    if (r.source === 'tool_call' && !coreToolNames.has(r.tool)) add('tool', r.tool)
     if (r.source === 'llm_call' && r.model != null) add('model', r.model)
   }
   return [...seen.values()]

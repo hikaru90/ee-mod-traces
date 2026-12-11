@@ -1,4 +1,4 @@
-import type { ModuleManifest } from '$lib/kernel/modules'
+import type { OfficialModuleManifestFull } from 'eigen-sdk/official'
 
 export const TRACES_MODULE_ID = 'traces'
 
@@ -15,7 +15,7 @@ export const TRACES_OWNER_TOOLS = ['traces.settings_set', 'traces.withdraw', 'tr
  * active: its id stays in modules/index.ts SYSTEM_MODULE_IDS, since the loader's `system` seeding
  * refuses an internal module); internal: it lives in Settings → Company, never a sidebar entry.
  */
-export const tracesManifest: ModuleManifest = {
+export const tracesManifest: OfficialModuleManifestFull = {
   id: TRACES_MODULE_ID,
   name: 'Product signals',
   internal: true,

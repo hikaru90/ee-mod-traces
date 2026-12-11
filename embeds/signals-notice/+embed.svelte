@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { enhance } from '$app/forms'
-  import { resolve } from '$app/paths'
-  import ErrorNotice from '$lib/components/error-notice.svelte'
-  import type { AgentReport } from '$lib/errors/agent-report'
-  import { m } from '$lib/paraglide/messages.js'
+  /* eslint-disable svelte/no-navigation-without-resolve -- the app has no base path (svelte.config.js paths), so this is the resolved path */
+  import { messageFns, type PageAgentReport } from 'eigen-sdk/official'
+  import { enhance, ErrorNotice, uiLocale } from 'eigen-sdk/official/ui'
+  import { tracesMessages } from '../../messages'
   import type { SignalsNotice } from '../../service'
 
   /**
@@ -13,9 +12,12 @@
    */
   type Props = {
     data: { notice: SignalsNotice | null }
-    form: { error?: string; agent?: AgentReport; ok?: boolean } | null
+    form: { error?: string; agent?: PageAgentReport; ok?: boolean } | null
   }
   let { data, form }: Props = $props()
+
+  // The module's own strings (messages.ts), in the page's UI language.
+  const m = messageFns(tracesMessages, uiLocale)
 
   // The dashboard's Needs-you row and pills (src/routes/(nucleus)/dashboard.svelte).
   const taskRow =
@@ -35,7 +37,7 @@
       <span class="min-w-0">{data.notice.sentence}</span>
     </span>
     <span class="flex shrink-0 items-center gap-1.5">
-      <a href={resolve('/settings/company')} class={softPill} data-testid="dashboard-signals-open">{m.wish_area_settings()}</a>
+      <a href="/settings/company" class={softPill} data-testid="dashboard-signals-open">{m.wish_area_settings()}</a>
       <form method="POST" action="?/signalsNoticeSeen" use:enhance>
         <button type="submit" class={inkPill} data-testid="dashboard-signals-seen">{m.coworkers_notice_seen()}</button>
       </form>

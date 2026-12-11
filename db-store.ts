@@ -1,13 +1,17 @@
 import type { TraceValueChoice } from './decision-kinds'
-import type { TraceSourceRow, Withheld } from '$lib/traces/payload'
-import type { BatchState, TraceBatch, TraceCursor, TraceSource, TraceSourceReader, TraceStore } from './store'
+import type { Withheld } from './spans'
+import type { BatchState, TraceBatch, TraceCursor, TraceSource, TraceStore } from './store'
 import { randomBytes } from 'node:crypto'
-import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm'
-import type { AppDatabase } from '$lib/server/db/context'
-import { traceBatch, traceExportCursor, traceShareSettings, traceValueVerdict } from '$lib/server/db/traces.schema'
+import { and, asc, desc, eq, inArray, lte } from 'drizzle-orm'
+import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+import type * as schema from './schema'
+import { traceBatch, traceExportCursor, traceShareSettings, traceValueVerdict } from './schema'
 import { valueKey, type VerdictCache } from './value-kind'
 
-/** TraceStore over Postgres (migration 0201; company-level tables, no RLS). */
+/** The traces tables (schema.ts): in mod_traces, on the module's own connection (ctx.data.db()). */
+export type TracesDb = PostgresJsDatabase<typeof schema>
+
+/** TraceStore over Postgres (schema.ts: migrations 0201/0204, adopted into mod_traces; no RLS). */
 
 type BatchRow = typeof traceBatch.$inferSelect
 
@@ -25,7 +29,7 @@ const toBatch = (r: BatchRow): TraceBatch => ({
   withdrawnAt: r.withdrawnAt,
 })
 
-function dbVerdictCache(db: AppDatabase): VerdictCache {
+function dbVerdictCache(db: TracesDb): VerdictCache {
   return {
     async get(values) {
       const out = new Map<string, TraceValueChoice>()
@@ -50,7 +54,7 @@ function dbVerdictCache(db: AppDatabase): VerdictCache {
   }
 }
 
-export function dbTraceStore(db: AppDatabase): TraceStore {
+export function dbTraceStore(db: TracesDb): TraceStore {
   const setSettings = async (patch: Partial<typeof traceShareSettings.$inferInsert>) => {
     const out = await db.update(traceShareSettings).set(patch).where(eq(traceShareSettings.id, 1)).returning({ id: traceShareSettings.id })
     if (out.length === 0) throw new Error('trace_share_settings has no row (settings() makes it)')
@@ -137,129 +141,4 @@ export function dbTraceStore(db: AppDatabase): TraceStore {
     verdicts: dbVerdictCache(db),
   }
   return store
-}
-
-/** The box's trace tables, read after a cursor (keyset on (time, id)); only the columns a span may use. */
-type Raw = Record<string, unknown>
-const num = (v: unknown): number | null => (v == null ? null : Number(v))
-const date = (v: unknown): Date => (v instanceof Date ? v : new Date(String(v)))
-
-export function dbTraceSourceReader(db: AppDatabase, upgrades: (after: TraceCursor, until: Date, limit: number) => Promise<Array<TraceSourceRow & { cursor: TraceCursor }>>): TraceSourceReader {
-  const rows = async (q: ReturnType<typeof sql>): Promise<Raw[]> => {
-    const out = (await db.execute(q)) as unknown
-    return (Array.isArray(out) ? out : ((out as { rows?: Raw[] }).rows ?? [])) as Raw[]
-  }
-  return async (source, after, until, limit) => {
-    const a = after.at.toISOString()
-    const u = until.toISOString()
-    switch (source) {
-      case 'llm_call':
-        return (
-          await rows(sql`
-            SELECT id::text, created_at AS at, group_id::text AS trace_key, task, model, provider, attempt, outcome,
-                   prompt_tokens, completion_tokens, base_cost_usd, duration_ms
-            FROM activity_call_log
-            WHERE task IS NOT NULL AND (created_at, id::text) > (${a}::timestamptz, ${after.id}) AND created_at < ${u}::timestamptz
-            ORDER BY created_at, id::text LIMIT ${limit}`)
-        ).map((r) => ({
-          source: 'llm_call' as const,
-          localId: String(r.id),
-          traceKey: (r.trace_key as string | null) ?? null,
-          at: date(r.at),
-          task: (r.task as string | null) ?? null,
-          model: (r.model as string | null) ?? null,
-          provider: String(r.provider),
-          attempt: num(r.attempt),
-          outcome: (r.outcome as string | null) ?? null,
-          tokensIn: num(r.prompt_tokens),
-          tokensOut: num(r.completion_tokens),
-          costUsd: num(r.base_cost_usd) ?? 0,
-          durationMs: num(r.duration_ms),
-          cursor: { at: date(r.at), id: String(r.id) },
-        }))
-      case 'tool_call':
-        return (
-          await rows(sql`
-            SELECT id::text, ts AS at, payload->>'traceId' AS trace_key, payload->>'tool' AS tool, payload->>'auditClass' AS audit_class,
-                   (payload->>'ok')::boolean AS ok, payload->>'via' AS via, (payload->>'durationMs')::numeric AS duration_ms
-            FROM kernel_events
-            WHERE type = 'tool.executed' AND (ts, id::text) > (${a}::timestamptz, ${after.id}) AND ts < ${u}::timestamptz
-            ORDER BY ts, id::text LIMIT ${limit}`)
-        ).map((r) => ({
-          source: 'tool_call' as const,
-          localId: String(r.id),
-          traceKey: (r.trace_key as string | null) ?? null,
-          at: date(r.at),
-          tool: String(r.tool ?? ''),
-          auditClass: String(r.audit_class ?? ''),
-          ok: r.ok === true,
-          via: (r.via as string | null) ?? null,
-          durationMs: num(r.duration_ms),
-          cursor: { at: date(r.at), id: String(r.id) },
-        }))
-      case 'run':
-        return (
-          await rows(sql`
-            SELECT id::text, ended_at AS at, started_at, trigger_kind, status, stop_reason, cost_usd
-            FROM coworker_run
-            WHERE ended_at IS NOT NULL AND (ended_at, id::text) > (${a}::timestamptz, ${after.id}) AND ended_at < ${u}::timestamptz
-            ORDER BY ended_at, id::text LIMIT ${limit}`)
-        ).map((r) => {
-          const ended = date(r.at)
-          const started = r.started_at ? date(r.started_at) : ended
-          return {
-            source: 'run' as const,
-            localId: String(r.id),
-            traceKey: String(r.id),
-            // The span starts when the run started; the cursor is its end.
-            at: started,
-            triggerKind: String(r.trigger_kind),
-            status: String(r.status),
-            stopReason: (r.stop_reason as string | null) ?? null,
-            costUsd: num(r.cost_usd),
-            durationMs: ended.getTime() - started.getTime(),
-            cursor: { at: ended, id: String(r.id) },
-          }
-        })
-      case 'job':
-        return (
-          await rows(sql`
-            SELECT id::text, finished_at AS at, started_at, job_type, status, attempt_count
-            FROM user_job_queue
-            WHERE finished_at IS NOT NULL AND status IN ('completed', 'failed')
-              AND (finished_at, id::text) > (${a}::timestamp, ${after.id}) AND finished_at < ${u}::timestamp
-            ORDER BY finished_at, id::text LIMIT ${limit}`)
-        ).map((r) => {
-          const ended = date(r.at)
-          const started = r.started_at ? date(r.started_at) : ended
-          return {
-            source: 'job' as const,
-            localId: String(r.id),
-            traceKey: String(r.id),
-            at: started,
-            jobType: String(r.job_type),
-            ok: r.status === 'completed',
-            attempt: Number(r.attempt_count ?? 1),
-            durationMs: ended.getTime() - started.getTime(),
-            cursor: { at: ended, id: String(r.id) },
-          }
-        })
-      case 'module_run':
-        return (
-          await rows(sql`
-            SELECT id::text, ts AS at
-            FROM kernel_events
-            WHERE type = 'module.failed' AND (ts, id::text) > (${a}::timestamptz, ${after.id}) AND ts < ${u}::timestamptz
-            ORDER BY ts, id::text LIMIT ${limit}`)
-        ).map((r) => ({
-          source: 'module_run' as const,
-          localId: String(r.id),
-          traceKey: null,
-          at: date(r.at),
-          cursor: { at: date(r.at), id: String(r.id) },
-        }))
-      case 'upgrade':
-        return upgrades(after, until, limit)
-    }
-  }
 }
