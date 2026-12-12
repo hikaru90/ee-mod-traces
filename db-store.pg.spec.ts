@@ -17,7 +17,7 @@ describe.skipIf(!url)('traces store (Postgres)', () => {
   let sql: postgres.Sql
   let db: TracesDb
   const batchIds: string[] = []
-  let saved: unknown[]
+  let saved: readonly unknown[]
 
   beforeAll(async () => {
     sql = postgres(url!, { prepare: false, max: 2, onnotice: () => {} })

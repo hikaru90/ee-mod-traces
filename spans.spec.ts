@@ -119,7 +119,7 @@ describe('toHubSpansV1 (plan/traces-phone-home.md §2 Tier A)', () => {
   })
 
   it('an upgrade outcome is a span of its own run (reason never present)', () => {
-    const up: TraceSourceRow = { source: 'upgrade', localId: 'u1', traceKey: null, at: at('2026-11-21T03:00:00Z'), step: 'watching', ok: false, rolledBack: true, release: '0.5.48', from: '0.5.47', durationMs: 5000 }
+    const up: TraceSourceRow = { source: 'upgrade', localId: 'u1', traceKey: null, at: at('2026-11-21T03:00:00Z'), step: 'watching', ok: false, rolledBack: true, release: '0.5.48', durationMs: 5000 }
     const s = toHubSpansV1([up], ctx()).spans[0]!
     expect(s).toMatchObject({ kind: 'upgrade', run_kind: 'upgrade', outcome: 'rolled_back', error_code: 'upgrade_step:watching', app_version: '0.5.48', ee_version: null, parent_id: null })
     expect(Object.keys(s)).not.toContain('reason')
