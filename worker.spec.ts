@@ -7,6 +7,7 @@ import {
   backoffMs,
   BACKOFF_CAP_MS,
   BUILD_EVERY_MS,
+  HOLD_UNCLASSIFIED_MS,
   REVOKED,
   runTraceTick,
   SEND_PER_TICK,
@@ -265,7 +266,30 @@ describe('runTraceTick (plan/traces-phone-home.md T2)', () => {
     expect((await d.store.listBatches(1))[0]!.state).toBe('pending')
   })
 
-  it('an open value Jev could not classify is withheld (not sent) and listed in the batch', async () => {
+  it('an open value the decision model could not check holds the batch (nothing sent, the reason shown); once it answers, the batch goes with the verdict', async () => {
+    let up = false
+    const decide = vi.fn(async () => {
+      if (!up) throw new Error('no decision slot')
+      return 'personal_or_content' as const
+    })
+    const h = hub()
+    const { d, clock } = deps({ read: table([tool('b', later(1000), 'jane_doe.push')]), hub: h, decide })
+    await runTraceTick(d)
+    clock.t = later(1000 + SETTLE_MS + 1)
+    const held = await runTraceTick(d)
+    expect(held.built).toBe(0)
+    expect(h.sent).toHaveLength(0)
+    expect(await d.store.listBatches(1)).toHaveLength(0)
+    expect((await d.store.settings()).lastError).toMatch(/could not be checked for personal data.*Nothing is sent/)
+    up = true
+    clock.t = later(1000 + SETTLE_MS + 60_001)
+    const out = await runTraceTick(d)
+    expect(out).toMatchObject({ built: 1, sent: 1 })
+    expect(h.sent[0]!.body).not.toContain('jane_doe')
+    expect(JSON.parse(h.sent[0]!.body).spans[0]).toMatchObject({ tool: 'other', outcome: 'ok' })
+  })
+
+  it('a decision model that stays down past HOLD_UNCLASSIFIED_MS: the batch goes with the value withheld (never raw) and listed', async () => {
     const decide = vi.fn(async () => {
       throw new Error('no decision slot')
     })
@@ -273,6 +297,9 @@ describe('runTraceTick (plan/traces-phone-home.md T2)', () => {
     const { d, clock } = deps({ read: table([tool('b', later(1000), 'acme_crm.push')]), hub: h, decide })
     await runTraceTick(d)
     clock.t = later(1000 + SETTLE_MS + 1)
+    await runTraceTick(d)
+    expect(h.sent).toHaveLength(0)
+    clock.t = later(1000 + HOLD_UNCLASSIFIED_MS + 1)
     await runTraceTick(d)
     const [b] = await d.store.listBatches(1)
     expect(b!.withheld).toEqual([{ field: 'tool', value: 'acme_crm.push' }])

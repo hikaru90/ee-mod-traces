@@ -63,6 +63,16 @@ export const BUILD_EVERY_MS = 15 * 60_000
 export const BACKOFF_BASE_MS = 60_000
 export const BACKOFF_CAP_MS = 6 * 60 * 60_000
 /** Answers about one body (the hub cannot read it yet), not the hub as a whole: the next batch is tried to tell. */
+/**
+ * A batch whose open values could not all be classified (the decision model failed) is not built
+ * yet: its rows wait behind the cursor and are asked about again on the next tick, so a failed tool
+ * keeps its name once the model answers (owner, 2026-12-16: "Ich muss sehen, wenn was schiefgeht"
+ * — and no personal data leaves). Nothing is ever sent raw either way. Only when the oldest row has
+ * waited this long is the batch built with the unclassified values withheld (null on the wire,
+ * listed under withheld), so a decision model that stays down cannot stop every signal.
+ */
+export const HOLD_UNCLASSIFIED_MS = 6 * 60 * 60_000
+
 export const BODY_REFUSALS: ReadonlySet<number> = new Set([400, 413, 422])
 
 export const backoffMs = (attempts: number) => Math.min(BACKOFF_BASE_MS * 2 ** Math.max(0, attempts - 1), BACKOFF_CAP_MS)
@@ -134,6 +144,18 @@ export async function buildBatch(d: TraceWorkerDeps): Promise<TraceBatch | null>
   if (rows.length === 0) return null
   const settings = await d.store.settings()
   const gate = await classifyOpenValues(openValuesOf(rows, d.vocabulary.coreToolNames), { cache: d.store.verdicts, decide: d.decide, now: d.now })
+  if (gate.failures.length > 0) {
+    const oldest = Math.min(...rows.map((r) => r.at.getTime()))
+    if (now.getTime() - oldest < HOLD_UNCLASSIFIED_MS) {
+      // Fail closed: no batch, cursors unchanged; the same rows are classified again next tick.
+      const n = gate.failures.length
+      await d.store.setLastError(
+        `${n} trace value${n === 1 ? '' : 's'} could not be checked for personal data (${gate.failures[0]!.error.slice(0, 200)}). Nothing is sent until the check answers; after ${new Date(oldest + HOLD_UNCLASSIFIED_MS).toISOString()} the batch goes without ${n === 1 ? 'it' : 'them'}.`,
+        now,
+      )
+      return null
+    }
+  }
   const { spans, withheld } = toHubSpansV1(rows, { appVersion: d.appVersion, eeVersion: d.eeVersion, salt: settings.salt, values: gate.verdicts, vocabulary: d.vocabulary })
   const id = d.newId()
   const body = traceWireOf(d.vocabulary).batch.parse({ v: 1, batch_id: id, spans })
