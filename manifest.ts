@@ -2,25 +2,22 @@ import type { OfficialModuleManifestFull } from 'eigen-sdk/official'
 
 export const TRACES_MODULE_ID = 'traces'
 
-/** The company's view of what its box sends the makers, and its switch (plan/traces-phone-home.md §4). */
-export const TRACES_TOOL_NAMES = ['traces.sent_list', 'traces.sent_get', 'traces.settings_get', 'traces.settings_set', 'traces.withdraw', 'traces.notice_get', 'traces.notice_seen', 'traces.retry_failed'] as const
-/** Owner-only acts: the switch, withdrawing what was sent, and marking the one-time notice seen. */
-export const TRACES_OWNER_TOOLS = ['traces.settings_set', 'traces.withdraw', 'traces.notice_seen'] as const
+/** The company's own traces, read on its box (plan hubs-to-cloud.md P5). */
+export const TRACES_TOOL_NAMES = ['traces.list', 'traces.get', 'traces.stats'] as const
 
 /**
- * Traces (plan/traces-phone-home.md): every box tells the makers how the product behaved —
- * which tool, which model, how long, what failed, on which version — never what the company did.
- * Tier A only (owner, 2026-11-25): closed sets and numbers, open values gated by Jev on the box,
- * on by default with the owner's switch in Settings → Company. A system module (self-seeded
- * active: its id stays in modules/index.ts SYSTEM_MODULE_IDS, since the loader's `system` seeding
- * refuses an internal module); internal: it lives in Settings → Company, never a sidebar entry.
+ * Traces (plan hubs-to-cloud.md D1, P5): a company's traces stay private — kept on its box and never
+ * sent anywhere (2.0 removed the phone-home exporter, its switch, batches, withdraw and notice). The
+ * module shows the owner and admins how the product ran for them: recent traces, one trace's span
+ * tree, failure rates, durations, tokens and cost. A system module (self-seeded active: its id stays
+ * in modules/index.ts SYSTEM_MODULE_IDS); internal: it lives in Settings → Company, never a sidebar entry.
  */
 export const tracesManifest: OfficialModuleManifestFull = {
   id: TRACES_MODULE_ID,
-  name: 'Product signals',
+  name: 'Traces',
   internal: true,
-  version: '0.1.0',
-  description: 'Usage statistics (no content) this box shares with the eigenEnterprise makers, and what was sent.',
+  version: '0.2.0',
+  description: 'How the product ran for this company — traces, failures, durations, tokens, cost — kept on this box and never sent anywhere.',
   tools: [...TRACES_TOOL_NAMES],
-  permissions: { roles: ['owner', 'admin', 'agent'] },
+  permissions: { roles: ['owner', 'admin'] },
 }

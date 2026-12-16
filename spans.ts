@@ -1,202 +1,233 @@
-import { createHmac } from 'node:crypto'
-import {
-  AUDIT_CLASSES,
-  OPEN_VALUE_SHAPES,
-  PROVIDER_KINDS,
-  traceWire,
-  VERSION_SHAPE,
-  VIAS,
-  type BoxTraceVocabulary,
-  type HubSpanV1,
-  type OpenField,
-  type SpanOutcome,
-  type TraceSourceRow,
-} from 'eigen-sdk/official'
+import type { TraceSourceName, TraceSourceRow } from 'eigen-sdk/official'
 
 /**
- * The Tier A payload (plan/traces-phone-home.md §2, T1): the only thing a box ever sends about
- * how the product behaved. One pure function turns the box's own trace rows into spans whose
- * every value is from a closed set, a number, a version or a day; the strict schema (trace-hub's
- * published wire built with the core's vocabulary, ctx.traces.vocabulary()) is the allowlist on
- * both ends (the hub parses with the same one). An open value (a company module's tool name, a
- * custom model id) is sent only when the box's Jev gate classified it `usage_meta`;
- * `personal_or_content` becomes the enum value `other`, and an unclassified one is not sent at all
- * (null) and listed as withheld, so the company sees it — never sent raw.
- * (Moved here from the core's src/lib/traces/payload.ts when traces moved onto the SDK.)
+ * The company's own traces, read on its own box (plan hubs-to-cloud.md D1, P5): a company's traces
+ * are never sent anywhere (traces 2.0 has no exporter). The core hands over its trace rows through
+ * ctx.traces.read (model calls, tool calls, co-worker runs, jobs, module breakages, ee updates);
+ * these pure functions turn them into spans, traces (rows sharing a trace key: an activity_call_log
+ * group_id, a run, a job) and the numbers traces.stats shows. Values stay as the box has them: the
+ * view is the company's own, so nothing is gated or hashed.
  */
 
-/** The strict span / batch schemas with this box's vocabulary (built once per vocabulary). */
-const wires = new WeakMap<BoxTraceVocabulary, ReturnType<typeof traceWire>>()
-export function traceWireOf(v: BoxTraceVocabulary): ReturnType<typeof traceWire> {
-  let w = wires.get(v)
-  if (!w) {
-    w = traceWire({ runKinds: v.runKinds, errorCodes: v.errorCodes, logContexts: v.logContexts })
-    wires.set(v, w)
+export type SpanOutcome = 'ok' | 'error' | 'stopped' | 'rolled_back'
+/** Worst first: a trace's outcome is the worst of its spans. */
+const OUTCOME_RANK: Record<SpanOutcome, number> = { error: 3, rolled_back: 2, stopped: 1, ok: 0 }
+
+export type Span = {
+  id: string
+  kind: TraceSourceName
+  /** What ran: the co-worker trigger, the model task (or model), the tool, the job type, the update step. */
+  name: string | null
+  /** Who started it, as far as the row says: a person, an agent, a co-worker, a job, ee. */
+  who: string | null
+  at: string
+  durationMs: number | null
+  outcome: SpanOutcome
+  /** Why it did not end ok, when the row says (a co-worker stop reason, an update step). */
+  reason: string | null
+  model: string | null
+  task: string | null
+  tool: string | null
+  tokensIn: number | null
+  tokensOut: number | null
+  costUsd: number | null
+  children: Span[]
+}
+
+export type TraceSummary = {
+  id: string
+  /** The trace's first span (ISO time); traces.get reads around it. */
+  at: string
+  endedAt: string
+  durationMs: number
+  who: string | null
+  kind: TraceSourceName
+  name: string | null
+  steps: number
+  tokensIn: number
+  tokensOut: number
+  costUsd: number
+  outcome: SpanOutcome
+}
+
+export const traceKeyOf = (row: TraceSourceRow): string => row.traceKey ?? `${row.source}:${row.localId}`
+
+const ROOT_KINDS: readonly TraceSourceName[] = ['run', 'job', 'upgrade', 'module_run']
+
+export function outcomeOf(r: TraceSourceRow): SpanOutcome {
+  switch (r.source) {
+    case 'run':
+      return r.status === 'failed' ? 'error' : r.status === 'stopped' || r.stopReason ? 'stopped' : 'ok'
+    case 'llm_call':
+      return r.outcome === 'error' ? 'error' : r.outcome === 'cut_short' ? 'stopped' : 'ok'
+    case 'tool_call':
+    case 'job':
+      return r.ok ? 'ok' : 'error'
+    case 'upgrade':
+      return r.ok ? 'ok' : r.rolledBack ? 'rolled_back' : 'error'
+    case 'module_run':
+      return 'error'
   }
-  return w
 }
 
-/**
- * The only fields a span has (Tier A, §2). The key set is the wire's own and does not depend on the
- * vocabulary (which only narrows values), so any vocabulary gives it.
- */
-export const SPAN_FIELDS: readonly string[] = Object.keys(
-  traceWire({ runKinds: ['upgrade'], errorCodes: ['other'], logContexts: new Set<string>() }).span.shape,
-)
-
-export type ValueVerdict = 'usage_meta' | 'personal_or_content' | 'unclassified'
-/** The Jev gate's answers for this batch's open values (value-kind.ts fills them before the call). */
-export type ValueVerdicts = { verdict: (field: OpenField, value: string) => ValueVerdict }
-
-export type Withheld = { field: OpenField; value: string }
-
-export type SpanContext = {
-  appVersion: string
-  eeVersion: string | null
-  /** A per-install secret that never leaves the box: export ids are HMACs of local ids under it. */
-  salt: string
-  values: ValueVerdicts
-  /** The core's closed sets (ctx.traces.vocabulary()). */
-  vocabulary: BoxTraceVocabulary
+export function toSpan(r: TraceSourceRow): Span {
+  const base = {
+    id: `${r.source}:${r.localId}`,
+    kind: r.source,
+    at: r.at.toISOString(),
+    durationMs: 'durationMs' in r ? r.durationMs : null,
+    outcome: outcomeOf(r),
+    reason: null,
+    model: null,
+    task: null,
+    tool: null,
+    tokensIn: null,
+    tokensOut: null,
+    costUsd: null,
+    children: [],
+  } satisfies Omit<Span, 'name' | 'who'>
+  switch (r.source) {
+    case 'run':
+      return { ...base, name: `coworker:${r.triggerKind}`, who: 'coworker', reason: r.stopReason, costUsd: r.costUsd }
+    case 'llm_call':
+      return { ...base, name: r.task ?? r.model, who: null, model: r.model, task: r.task, tokensIn: r.tokensIn, tokensOut: r.tokensOut, costUsd: r.costUsd }
+    case 'tool_call':
+      return { ...base, name: r.tool, who: r.via ?? 'person', tool: r.tool }
+    case 'job':
+      return { ...base, name: `job:${r.jobType}`, who: 'job' }
+    case 'upgrade':
+      return { ...base, name: `upgrade:${r.step}`, who: 'ee', reason: r.ok ? null : r.step }
+    case 'module_run':
+      return { ...base, name: 'module_failed', who: 'kernel' }
+  }
 }
 
-/** A uuid-shaped HMAC of a local id: stable per install, unlinkable to the local id without the salt. */
-function exportId(salt: string, what: string): string {
-  const h = createHmac('sha256', salt).update(what).digest('hex')
-  const variant = ((parseInt(h[16]!, 16) & 0x3) | 0x8).toString(16)
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`
-}
+const worst = (a: SpanOutcome, b: SpanOutcome): SpanOutcome => (OUTCOME_RANK[b] > OUTCOME_RANK[a] ? b : a)
+const endOf = (s: Span): number => Date.parse(s.at) + (s.durationMs ?? 0)
 
-const inSet = <T extends string>(set: readonly T[], v: string | null | undefined): T | null =>
-  v != null && (set as readonly string[]).includes(v) ? (v as T) : null
-
-const int = (v: number | null | undefined): number | null => (v == null || !Number.isFinite(v) ? null : Math.max(0, Math.round(v)))
-const cost = (v: number | null | undefined): number | null => (v == null || !Number.isFinite(v) ? null : Math.round(Math.max(0, v) * 10_000) / 10_000)
-
-function traceKeyOf(row: TraceSourceRow): string {
-  return row.traceKey ?? `${row.source}:${row.localId}`
-}
-
-export function toHubSpansV1(rows: readonly TraceSourceRow[], ctx: SpanContext): { spans: HubSpanV1[]; withheld: Withheld[] } {
-  const voc = ctx.vocabulary
-  const withheld: Withheld[] = []
-  const starts = new Map<string, number>()
+/** Rows grouped by trace key, each group oldest first. */
+export function groupTraces(rows: readonly TraceSourceRow[]): Map<string, TraceSourceRow[]> {
+  const out = new Map<string, TraceSourceRow[]>()
   for (const r of rows) {
     const k = traceKeyOf(r)
-    const t = r.at.getTime()
-    if (!starts.has(k) || t < starts.get(k)!) starts.set(k, t)
+    const g = out.get(k)
+    if (g) g.push(r)
+    else out.set(k, [r])
   }
-  // A run's span is the parent of every other row of its trace in the batch.
-  const runSpan = new Map<string, string>()
-  for (const r of rows) if (r.source === 'run' || r.source === 'job') runSpan.set(traceKeyOf(r), exportId(ctx.salt, `span:${r.source}:${r.localId}`))
+  for (const g of out.values()) g.sort((a, b) => a.at.getTime() - b.at.getTime())
+  return out
+}
 
-  const open = (field: OpenField, value: string): string | null => {
-    if (!OPEN_VALUE_SHAPES[field].test(value)) {
-      withheld.push({ field, value })
-      return null
+/** One trace's span tree: a run / job / update / module breakage is the root, every other row its child; without one, the rows are siblings. */
+export function spanTree(rows: readonly TraceSourceRow[]): Span[] {
+  const spans = [...rows].sort((a, b) => a.at.getTime() - b.at.getTime()).map(toSpan)
+  const root = spans.find((s) => ROOT_KINDS.includes(s.kind))
+  if (!root) return spans
+  root.children = spans.filter((s) => s !== root)
+  return [root]
+}
+
+export function summarize(id: string, rows: readonly TraceSourceRow[]): TraceSummary {
+  const spans = [...rows].sort((a, b) => a.at.getTime() - b.at.getTime()).map(toSpan)
+  const root = spans.find((s) => ROOT_KINDS.includes(s.kind)) ?? spans[0]!
+  const start = Math.min(...spans.map((s) => Date.parse(s.at)))
+  const end = Math.max(...spans.map(endOf))
+  const llm = spans.filter((s) => s.kind === 'llm_call')
+  const sum = (xs: Array<number | null>) => xs.reduce<number>((a, x) => a + (x ?? 0), 0)
+  // A co-worker run carries its own total cost (its model calls included): never count both.
+  const runCost = root.kind === 'run' ? root.costUsd : null
+  return {
+    id,
+    at: new Date(start).toISOString(),
+    endedAt: new Date(end).toISOString(),
+    durationMs: end - start,
+    who: root.who ?? spans.find((s) => s.who)?.who ?? null,
+    kind: root.kind,
+    name: root.name,
+    steps: spans.length,
+    tokensIn: sum(llm.map((s) => s.tokensIn)),
+    tokensOut: sum(llm.map((s) => s.tokensOut)),
+    costUsd: Math.round((runCost ?? sum(llm.map((s) => s.costUsd))) * 1_000_000) / 1_000_000,
+    outcome: spans.map((s) => s.outcome).reduce(worst, 'ok'),
+  }
+}
+
+export const STATS_DIMENSIONS = ['task', 'tool', 'model', 'version', 'day'] as const
+export type StatsDimension = (typeof STATS_DIMENSIONS)[number]
+
+export type StatsRow = {
+  key: string | null
+  count: number
+  failures: number
+  failureRate: number
+  durationMsAvg: number | null
+  durationMsP95: number | null
+  tokensIn: number
+  tokensOut: number
+  costUsd: number
+}
+
+/**
+ * The release a moment ran on: the last ee update that ended ok at or before it (the update journal is
+ * read from the start); null before the first one the journal has.
+ */
+export function versionAt(updates: ReadonlyArray<{ at: Date; release: string }>): (t: Date) => string | null {
+  const sorted = [...updates].sort((a, b) => a.at.getTime() - b.at.getTime())
+  return (t) => {
+    let v: string | null = null
+    for (const u of sorted) {
+      if (u.at.getTime() > t.getTime()) break
+      v = u.release
     }
-    const v = ctx.values.verdict(field, value)
-    if (v === 'usage_meta') return value
-    if (v === 'personal_or_content') return 'other'
-    withheld.push({ field, value })
-    return null
+    return v
   }
+}
 
-  const spans = rows.map((r): HubSpanV1 => {
-    const k = traceKeyOf(r)
-    const spanId = exportId(ctx.salt, `span:${r.source}:${r.localId}`)
-    const parent = r.source === 'run' || r.source === 'job' || r.source === 'upgrade' || r.source === 'module_run' ? null : (runSpan.get(k) ?? null)
-    const base = {
-      trace_id: exportId(ctx.salt, `trace:${k}`),
-      span_id: spanId,
-      parent_id: parent === spanId ? null : parent,
-      run_kind: null,
-      tool: null,
-      log_context: null,
-      model: null,
-      provider_kind: null,
-      tokens_in: null,
-      tokens_out: null,
-      cost_usd: null,
-      duration_ms: 'durationMs' in r ? int(r.durationMs) : null,
-      attempt: null,
-      start_offset_ms: r.at.getTime() - starts.get(k)!,
-      error_code: null,
-      audit_class: null,
-      via: null,
-      app_version: ctx.appVersion,
-      ee_version: ctx.eeVersion,
-      day: r.at.toISOString().slice(0, 10),
-    } satisfies Omit<HubSpanV1, 'kind' | 'outcome'>
-    switch (r.source) {
-      case 'run': {
-        const trigger = inSet(voc.coworkerTriggerKinds, r.triggerKind)
-        const stop = inSet(voc.coworkerStopReasons, r.stopReason)
-        const outcome: SpanOutcome = r.status === 'failed' ? 'error' : r.status === 'stopped' || stop ? 'stopped' : 'ok'
-        return {
-          ...base,
-          kind: 'run',
-          run_kind: trigger ? `coworker:${trigger}` : null,
-          cost_usd: cost(r.costUsd),
-          outcome,
-          error_code: outcome === 'ok' ? null : (stop ?? 'other'),
-        }
-      }
-      case 'llm_call': {
-        const outcome: SpanOutcome = r.outcome === 'error' ? 'error' : r.outcome === 'cut_short' ? 'stopped' : 'ok'
-        return {
-          ...base,
-          kind: 'llm_call',
-          log_context: r.task != null && voc.logContexts.has(r.task) ? r.task : null,
-          model: r.model == null ? null : open('model', r.model),
-          provider_kind: inSet(PROVIDER_KINDS, r.provider),
-          tokens_in: int(r.tokensIn),
-          tokens_out: int(r.tokensOut),
-          cost_usd: cost(r.costUsd),
-          attempt: r.attempt != null && r.attempt >= 1 ? Math.min(100, Math.round(r.attempt)) : null,
-          outcome,
-          error_code: outcome === 'error' ? 'other' : null,
-        }
-      }
-      case 'tool_call':
-        return {
-          ...base,
-          kind: 'tool_call',
-          tool: voc.coreToolNames.has(r.tool) ? r.tool : open('tool', r.tool),
-          audit_class: inSet(AUDIT_CLASSES, r.auditClass),
-          via: r.via == null ? 'person' : inSet(VIAS, r.via),
-          outcome: r.ok ? 'ok' : 'error',
-          error_code: r.ok ? null : 'other',
-        }
-      case 'job': {
-        const type = inSet(voc.jobTypes, r.jobType)
-        return {
-          ...base,
-          kind: 'job',
-          run_kind: type ? `job:${type}` : null,
-          attempt: r.attempt >= 1 ? Math.min(100, r.attempt) : null,
-          outcome: r.ok ? 'ok' : 'error',
-          error_code: r.ok ? null : 'job_failed',
-        }
-      }
-      case 'upgrade': {
-        const step = inSet(voc.upgradeSteps, r.step)
-        const code: string | null = r.ok ? null : step ? `upgrade_step:${step}` : 'other'
-        return {
-          ...base,
-          kind: 'upgrade',
-          run_kind: 'upgrade',
-          outcome: r.ok ? 'ok' : r.rolledBack ? 'rolled_back' : 'error',
-          error_code: code,
-          // The release the upgrade went to is the version the span is about.
-          app_version: VERSION_SHAPE.test(r.release) ? r.release : ctx.appVersion,
-        }
-      }
-      case 'module_run':
-        // The release the box runs is the one the breakage counts against (a wave halts on it).
-        return { ...base, kind: 'module_run', outcome: 'error', error_code: 'module_failed' }
+function keyOf(dim: StatsDimension, r: TraceSourceRow, version: (t: Date) => string | null): string | null | undefined {
+  switch (dim) {
+    case 'task':
+      return r.source === 'llm_call' ? r.task : undefined
+    case 'model':
+      return r.source === 'llm_call' ? r.model : undefined
+    case 'tool':
+      return r.source === 'tool_call' ? r.tool : undefined
+    case 'version':
+      return version(r.at)
+    case 'day':
+      return r.at.toISOString().slice(0, 10)
+  }
+}
+
+const p95 = (xs: number[]): number | null => {
+  if (xs.length === 0) return null
+  const s = [...xs].sort((a, b) => a - b)
+  return s[Math.min(s.length - 1, Math.ceil(0.95 * s.length) - 1)]!
+}
+
+/** Spans grouped by one dimension (task / model: model calls; tool: tool calls; version / day: every span), busiest first (day: oldest first). */
+export function statsBy(dim: StatsDimension, rows: readonly TraceSourceRow[], version: (t: Date) => string | null): StatsRow[] {
+  const groups = new Map<string | null, Span[]>()
+  for (const r of rows) {
+    const k = keyOf(dim, r, version)
+    if (k === undefined) continue
+    const g = groups.get(k)
+    if (g) g.push(toSpan(r))
+    else groups.set(k, [toSpan(r)])
+  }
+  const out = [...groups.entries()].map(([key, spans]): StatsRow => {
+    const failures = spans.filter((s) => s.outcome === 'error' || s.outcome === 'rolled_back').length
+    const durations = spans.map((s) => s.durationMs).filter((d): d is number => d != null)
+    return {
+      key,
+      count: spans.length,
+      failures,
+      failureRate: failures / spans.length,
+      durationMsAvg: durations.length ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : null,
+      durationMsP95: p95(durations),
+      tokensIn: spans.reduce((a, s) => a + (s.tokensIn ?? 0), 0),
+      tokensOut: spans.reduce((a, s) => a + (s.tokensOut ?? 0), 0),
+      costUsd: Math.round(spans.reduce((a, s) => a + (s.kind === 'llm_call' ? (s.costUsd ?? 0) : 0), 0) * 1_000_000) / 1_000_000,
     }
   })
-  const span = traceWireOf(voc).span
-  return { spans: spans.map((s) => span.parse(s) as HubSpanV1), withheld }
+  return dim === 'day' ? out.sort((a, b) => String(a.key).localeCompare(String(b.key))) : out.sort((a, b) => b.count - a.count)
 }

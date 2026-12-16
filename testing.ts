@@ -1,27 +1,9 @@
-import { bindPageHost, type BoxTraceVocabulary, type MemberRole } from 'eigen-sdk/official'
+import { bindPageHost, type MemberRole, type TraceCursor, type TraceSourceName, type TraceSourceRow } from 'eigen-sdk/official'
+import type { TraceReader } from './view'
 
 /**
  * Test doubles for the module's own specs (they run against the SDK, never the core).
- *
- * TEST_VOCABULARY: a vocabulary in the core's shape (contracts/sdk/official/box-traces.ts) with the
- * values the specs use — the core's real sets come from ctx.traces.vocabulary() (the host proves
- * their shape; src/lib/traces/enums.ts holds them).
  */
-const TRIGGERS = ['mention', 'dm', 'assignment', 'rhythm', 'event'] as const
-const STOPS = ['thread_budget', 'daily_cap', 'model_error', 'post_error', 'turn_error', 'interrupted', 'unavailable', 'not_member', 'task_unavailable'] as const
-const JOBS = ['overnight_consolidation', 'webhook_delivery', 'company_export'] as const
-const STEPS = ['verifying', 'safety-copy', 'backup', 'installing', 'watching', 'rolling-back', 'done'] as const
-
-export const TEST_VOCABULARY: BoxTraceVocabulary = {
-  coworkerTriggerKinds: TRIGGERS,
-  coworkerStopReasons: STOPS,
-  jobTypes: JOBS,
-  upgradeSteps: STEPS,
-  runKinds: [...TRIGGERS.map((k) => `coworker:${k}`), ...JOBS.map((j) => `job:${j}`), 'upgrade'],
-  errorCodes: ['permission_denied', 'invalid_input', ...STOPS, ...STEPS.map((s) => `upgrade_step:${s}`), 'job_failed', 'module_failed', 'other'],
-  logContexts: new Set(['coworkers.turn']),
-  coreToolNames: new Set(['memory.list_tasks']),
-}
 
 /**
  * Binds an SDK page host for embed / page specs: `roleOf` answers a member's company role (null: not
@@ -44,4 +26,21 @@ export function bindTestPageHost(roleOf: (userId: string) => Promise<MemberRole 
       agent: { attempted: ctx.attempted, ...(ctx.tool ? { tool: ctx.tool } : {}), nextSteps: ctx.nextSteps ?? [] },
     }),
   })
+}
+
+/** A reader over fixed rows, as ctx.traces.read answers: after the cursor, before `until`, oldest first, at most `limit`. */
+export function rowsReader(rows: TraceSourceRow[]): TraceReader & { calls: Array<{ source: TraceSourceName; after: TraceCursor; until: Date }> } {
+  const calls: Array<{ source: TraceSourceName; after: TraceCursor; until: Date }> = []
+  return {
+    calls,
+    read: async (source, after, until, limit) => {
+      calls.push({ source, after, until })
+      return rows
+        .filter((r) => r.source === source)
+        .map((r) => ({ ...r, cursor: { at: r.at, id: r.localId } }))
+        .filter((r) => (r.at.getTime() > after.at.getTime() || (r.at.getTime() === after.at.getTime() && r.localId > after.id)) && r.at < until)
+        .sort((a, b) => a.at.getTime() - b.at.getTime() || a.localId.localeCompare(b.localId))
+        .slice(0, limit)
+    },
+  }
 }

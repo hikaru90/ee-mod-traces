@@ -1,6 +1,10 @@
 import { boolean, index, integer, jsonb, pgTable, primaryKey, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 
 /**
+ * Unused since 2.0 (plan hubs-to-cloud.md P5: traces are never sent, so no settings, cursors, batches
+ * or verdicts): kept in place, nothing reads or writes them. The next release drops them in a
+ * `-- ee:contract` migration (expand/contract); until then a rollback to 1.x finds them intact.
+ *
  * Traces phone-home, the box side (plan/traces-phone-home.md T2): the module's own tables
  * (plan/phase-module-repos.md R4). Core migrations 0201 and 0204 created them in the company schema
  * before module schemas existed; the host adopts them into mod_traces with their data when it

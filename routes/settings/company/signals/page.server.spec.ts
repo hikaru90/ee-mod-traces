@@ -1,56 +1,46 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-
-const { roleMock, deps } = vi.hoisted(() => ({
-  roleMock: vi.fn(async (_id: string): Promise<string | null> => 'admin'),
-  deps: { current: null as unknown },
-}))
-vi.mock('../../../../live', () => ({ tracesDeps: async () => deps.current }))
-
-import { officialTestContext } from 'eigen-sdk/official/test-kernel'
 import type { MemberRole } from 'eigen-sdk/official'
-import { bindTracesContext } from '../../../../context'
-import { memoryTraceStore } from '../../../../memory-store'
-import { bindTestPageHost } from '../../../../testing'
-import { actions, load } from './+page.server'
+import { ROWS, T0 } from '../../../../fixtures'
+import { bindTestPageHost, rowsReader } from '../../../../testing'
+import { createTracesTools } from '../../../../tools'
+import { load } from './+page.server'
 
-bindTracesContext(officialTestContext({ moduleId: 'traces' }))
-bindTestPageHost((id) => roleMock(id) as Promise<MemberRole | null>)
+const roleMock = vi.fn(async (_id: string): Promise<MemberRole | null> => 'admin')
+const tools = new Map(createTracesTools({ reader: () => rowsReader(ROWS), now: () => new Date('2026-12-11T00:00:00Z') }).map((t) => [t.name, t]))
+const ran: string[] = []
+bindTestPageHost(
+  (id) => roleMock(id),
+  async (tool, input) => {
+    ran.push(tool)
+    return tools.get(tool)!.handler({ principal: { id: 'u1', kind: 'human', roles: ['admin'] } } as never, input)
+  },
+)
+const ev = (search = '') => ({ locals: { user: { id: 'u1' } }, url: new URL(`http://x/settings/company/signals${search}`) })
 
-const BATCH = '00000000-0000-4000-8000-000000000001'
-const ev = (search = '', form?: FormData) => ({
-  locals: { user: { id: 'u1' } },
-  url: new URL(`http://x/settings/company/signals${search}`),
-  request: new Request('http://x', { method: 'POST', body: form ?? new FormData() }),
-})
-
-describe('Settings → Company → What was sent (plan/traces-phone-home.md T4)', () => {
-  let send: ReturnType<typeof vi.fn>
-  beforeEach(async () => {
+describe('Settings → Company → Traces (plan hubs-to-cloud.md P5)', () => {
+  beforeEach(() => {
+    ran.length = 0
     roleMock.mockResolvedValue('admin')
-    const store = memoryTraceStore()
-    await store.createBatch(
-      { id: BATCH, state: 'pending', spanCount: 2, body: { v: 1, batch_id: BATCH, spans: [] }, withheld: [], attempts: 0, nextAttemptAt: new Date(0), lastError: null, createdAt: new Date('2026-11-20T00:00:00Z'), sentAt: null, withdrawnAt: null },
-      {},
-    )
-    await store.markSent(BATCH, new Date('2026-11-20T00:01:00Z'))
-    send = vi.fn(async () => ({ status: 200, text: '' }))
-    deps.current = { store, hub: { config: () => ({ ok: true }), ready: async () => ({ ok: true }), send, unauthorized: async () => {} }, now: () => new Date('2026-11-21T00:00:00Z') }
   })
 
-  it('lists every batch and opens one exactly as sent; an admin cannot withdraw', async () => {
-    const data = (await load(ev(`?batch=${BATCH}`) as never)) as { batches: unknown[]; open: { body: unknown }; canWithdraw: boolean }
-    expect(data.batches).toEqual([expect.objectContaining({ id: BATCH, state: 'sent' })])
-    expect(data.open.body).toEqual({ v: 1, batch_id: BATCH, spans: [] })
-    expect(data.canWithdraw).toBe(false)
-    expect(await actions.withdraw!(ev('', new FormData()) as never)).toMatchObject({ status: 403 })
+  it('reads through the registry tools: stats and recent traces', async () => {
+    const data = (await load(ev() as never)) as { stats: { traces: { count: number } }; list: { traces: unknown[] }; open: null }
+    expect(ran.sort()).toEqual(['traces.list', 'traces.stats'])
+    expect(data.stats.traces.count).toBe(3)
+    expect(data.list.traces).toHaveLength(3)
+    expect(data.open).toBeNull()
   })
 
-  it('the owner deletes one batch from the hub', async () => {
-    roleMock.mockResolvedValue('owner')
-    const f = new FormData()
-    f.set('batch', BATCH)
-    expect(await actions.withdraw!(ev('', f) as never)).toMatchObject({ ok: true, withdrawn: [BATCH] })
-    expect(send).toHaveBeenCalledWith({ method: 'DELETE', path: `/api/hub/traces/${BATCH}`, body: '' })
+  it('opens one trace with traces.get and keeps the filters', async () => {
+    const data = (await load(ev(`?kind=run&trace=r1&at=${encodeURIComponent(T0.toISOString())}`) as never)) as { open: { trace: { id: string } }; filters: { kind: string } }
+    expect(data.open.trace.id).toBe('r1')
+    expect(data.filters.kind).toBe('run')
+  })
+
+  it('a bad period is shown as an error, not thrown', async () => {
+    const data = (await load(ev('?since=2026-01-01&until=2026-12-10') as never)) as { error: string; stats: null }
+    expect(data.stats).toBeNull()
+    expect(data.error).toMatch(/90 days/)
   })
 
   it('a member is refused', async () => {
