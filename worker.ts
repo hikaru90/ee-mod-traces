@@ -10,9 +10,38 @@ import { classifyOpenValues, openValuesOf, type OpenValue } from './value-kind'
  * write path: it reads the box's own tables after a cursor per source, classifies the batch's
  * open values (Jev gate, T1b), builds Tier A spans with toHubSpansV1, and writes the exact batch
  * with its advanced cursors in one transaction before sending — so a row is never sent twice.
- * Sending: 2xx sent · 401 register again, back off · 403 the hub refused this install, stop ·
- * 429 / 5xx / no answer back off 1 min doubling to 6 h (offline boxes catch up) · any other
- * answer: that batch failed, stop and show it. Switched off: nothing is read or sent.
+ *
+ * Sending, oldest due batch first (batch_id is the hub's idempotency key, so a batch sent again
+ * after a lost answer is stored once):
+ * - 2xx: sent.
+ * - 403: the hub refused this install. Stop; the batch stays waiting (sent if the hub admits the
+ *   install again).
+ * - Every other answer backs off 1 min doubling to 6 h and the batch is sent again; lastError says
+ *   what the hub answered and when it is tried next. 401: register again first. 404: the hub's
+ *   trace endpoint is off or not there yet (trace-hub module switched off). 400 / 413 / 422: the
+ *   hub cannot read this batch yet — typically a hub on an older release whose vocabulary predates
+ *   this box. 429 / 5xx / no answer: the hub is busy or down.
+ * - No answer is terminal (owner, 2026-12-16: a switched-off or older hub silently threw away
+ *   500+ batches on one.eigenenterprise.app). A batch's body is fixed but the hub changes (switched
+ *   on, upgraded), so the box never gives a batch up on its own; nothing is marked `failed` any
+ *   more. `failed` rows from before are put back by traces.retry_failed ("Send failed batches
+ *   again" in Settings → Company), which also makes every batch waiting for a retry due now.
+ *
+ * A problem with the hub pauses the whole queue, not one batch: the failing batch backs off from
+ * the queue's streak (the most attempts of any waiting batch, + 1) and every waiting batch due
+ * before that moves to the same time (deferPending), so an outage is probed about once per backoff
+ * step, not once per tick with a different batch. A refusal of one body (400 / 413 / 422) first
+ * tries the next due batch in the same tick: if that one is taken, only the refused batch backs off
+ * (on its own attempts) and the rest keep going, so a batch the hub never takes delays nothing
+ * behind it; a second refusal, or no other batch to tell, pauses the queue. A batch waiting on its
+ * backoff never blocks newer ones: dueBatches skips it, building goes on (≤ 1 per BUILD_EVERY_MS).
+ *
+ * Rate: the hub allows an install 60 requests an hour, shared with Contribute. Building makes at
+ * most 4 batches an hour (BUILD_EVERY_MS); sending is capped at SENDS_PER_HOUR (30, half the hub's
+ * budget, counted from the batches' sentAt over the last hour) and SEND_PER_TICK (5 a minute). A
+ * backlog of 500 batches (e.g. after an outage) therefore drains in about 17 h, ~20 h while the box
+ * keeps adding its own ≤ 4 an hour; a 429 on the way pauses the queue like any hub problem.
+ * Switched off: nothing is read or sent.
  */
 
 export const TRACE_PATHS = {
@@ -23,13 +52,18 @@ export const TRACE_PATHS = {
 /** Rows younger than this are left for the next tick (a late commit can't slip behind the cursor). */
 export const SETTLE_MS = 60_000
 export const SEND_PER_TICK = 5
+/** At most this many batches sent in any hour: half the hub's per-install 60 an hour, the rest is Contribute's. */
+export const SENDS_PER_HOUR = 30
+export const HOUR_MS = 60 * 60_000
 /**
  * At most one new batch per this interval: the hub's per-install limit (60 requests an hour) is
- * shared with Contribute, so a box sends ≤ 4 batches an hour (≤ 2,000 spans), and catches up after.
+ * shared with Contribute, so a box builds ≤ 4 batches an hour (≤ 2,000 spans), and catches up after.
  */
 export const BUILD_EVERY_MS = 15 * 60_000
 export const BACKOFF_BASE_MS = 60_000
 export const BACKOFF_CAP_MS = 6 * 60 * 60_000
+/** Answers about one body (the hub cannot read it yet), not the hub as a whole: the next batch is tried to tell. */
+export const BODY_REFUSALS: ReadonlySet<number> = new Set([400, 413, 422])
 
 export const backoffMs = (attempts: number) => Math.min(BACKOFF_BASE_MS * 2 ** Math.max(0, attempts - 1), BACKOFF_CAP_MS)
 
@@ -53,11 +87,13 @@ export type TraceTickResult = {
   built: number
   spans: number
   sent: number
+  /** Answers that back off (the batch is sent again later). */
   retried: number
-  failed: number
+  /** 403: the hub refused this install, sending stopped. */
+  stopped: number
 }
 
-const empty = (skipped: TraceTickResult['skipped']): TraceTickResult => ({ skipped, built: 0, spans: 0, sent: 0, retried: 0, failed: 0 })
+const empty = (skipped: TraceTickResult['skipped']): TraceTickResult => ({ skipped, built: 0, spans: 0, sent: 0, retried: 0, stopped: 0 })
 
 export const hubAnswer = (r: TraceHubResponse) => {
   const detail = r.text.trim().slice(0, 300)
@@ -65,6 +101,18 @@ export const hubAnswer = (r: TraceHubResponse) => {
 }
 const noAnswer = (err: unknown) => `The makers' hub could not be reached: ${err instanceof Error ? err.message : String(err)}`.slice(0, 400)
 export const REVOKED = 'The makers’ hub refused this install (HTTP 403). Nothing more is sent.'
+
+/** Why an answer backs off, in the owner's words (by status; structure, not meaning). */
+function whyRetry(status: number): string {
+  if (status === 401) return 'This install registers with the hub again.'
+  if (status === 404) return 'The hub’s product signals endpoint is switched off or not there yet.'
+  if (BODY_REFUSALS.has(status)) return 'The hub cannot read this batch yet — usually a hub on an older release than this box.'
+  if (status === 429) return 'Too many requests to the hub for now.'
+  return ''
+}
+
+/** lastError for an answer that backs off: what the hub answered, and that nothing is dropped. */
+export const retryNote = (error: string, next: Date) => `${error} Nothing is dropped: it is sent again after ${next.toISOString()}.`
 
 /** Read every source after its cursor (≤ one batch), classify, build and store the batch. Null: nothing new. */
 export async function buildBatch(d: TraceWorkerDeps): Promise<TraceBatch | null> {
@@ -127,47 +175,60 @@ export async function runTraceTick(d: TraceWorkerDeps): Promise<TraceTickResult>
     await d.store.setLastError(ready.message, d.now())
     return { ...out, skipped: 'not_ready' }
   }
-  for (const b of await d.store.dueBatches(d.now(), SEND_PER_TICK)) {
-    const r = await sendBatch(d, b)
-    if (r === 'sent') out.sent++
-    else if (r === 'retried') out.retried++
-    else {
-      out.failed++
+  const room = Math.min(SEND_PER_TICK, SENDS_PER_HOUR - (await d.store.sentSince(new Date(d.now().getTime() - HOUR_MS))))
+  if (room <= 0) return out
+  const due = await d.store.dueBatches(d.now(), room)
+  let refusedOne = false
+  for (const [i, b] of due.entries()) {
+    const a = await post(d, b)
+    if (a.kind === 'sent') {
+      await d.store.markSent(b.id, d.now())
+      await d.store.setSent(d.now())
+      out.sent++
+      continue
+    }
+    if (a.kind === 'revoked') {
+      await d.store.setLastError(REVOKED, d.now())
+      out.stopped++
       break
     }
-    if (r === 'retried') break
+    out.retried++
+    if (a.scope === 'body' && !refusedOne && i + 1 < due.length) {
+      // The hub could not read this one: maybe only this one. It backs off alone; the next tells.
+      refusedOne = true
+      await backOff(d, b, b.attempts + 1, a.error)
+      continue
+    }
+    // The hub takes nothing right now: the whole queue waits, from the queue's streak.
+    const next = await backOff(d, b, (await d.store.pendingStreak()) + 1, a.error)
+    await d.store.deferPending(next)
+    break
   }
   return out
 }
 
-async function sendBatch(d: TraceWorkerDeps, b: TraceBatch): Promise<'sent' | 'retried' | 'stop'> {
-  const retry = async (error: string) => {
-    const attempts = b.attempts + 1
-    await d.store.markRetry(b.id, error, attempts, new Date(d.now().getTime() + backoffMs(attempts)))
-    await d.store.setLastError(error, d.now())
-    return 'retried' as const
-  }
+/** Back a batch off to its next attempt; lastError says what the hub answered and when it is tried again. */
+async function backOff(d: TraceWorkerDeps, b: TraceBatch, attempts: number, error: string): Promise<Date> {
+  const next = new Date(d.now().getTime() + backoffMs(attempts))
+  const note = retryNote(error, next)
+  await d.store.markRetry(b.id, note, attempts, next)
+  await d.store.setLastError(note, d.now())
+  return next
+}
+
+type HubAnswer = { kind: 'sent' } | { kind: 'revoked' } | { kind: 'retry'; scope: 'hub' | 'body'; error: string }
+
+/** POST one batch and classify the answer (worker header: only 2xx and 403 are not retried). */
+async function post(d: TraceWorkerDeps, b: TraceBatch): Promise<HubAnswer> {
   let res: TraceHubResponse
   try {
     res = await d.hub.send({ method: 'POST', path: TRACE_PATHS.traces, body: JSON.stringify(b.body) })
   } catch (err) {
-    return retry(noAnswer(err))
+    return { kind: 'retry', scope: 'hub', error: `${noAnswer(err)}.` }
   }
-  if (res.status >= 200 && res.status < 300) {
-    await d.store.markSent(b.id, d.now())
-    await d.store.setSent(d.now())
-    return 'sent'
-  }
-  if (res.status === 401) {
-    await d.hub.unauthorized()
-    return retry(hubAnswer(res))
-  }
-  if (res.status === 429 || res.status >= 500) return retry(hubAnswer(res))
-  if (res.status === 403) {
-    await d.store.setLastError(REVOKED, d.now())
-    return 'stop'
-  }
-  await d.store.markFailed(b.id, hubAnswer(res))
-  await d.store.setLastError(`A batch was refused and is not sent again. ${hubAnswer(res)}`, d.now())
-  return 'stop'
+  if (res.status >= 200 && res.status < 300) return { kind: 'sent' }
+  if (res.status === 403) return { kind: 'revoked' }
+  if (res.status === 401) await d.hub.unauthorized()
+  const why = whyRetry(res.status)
+  return { kind: 'retry', scope: BODY_REFUSALS.has(res.status) ? 'body' : 'hub', error: `${hubAnswer(res)}.${why ? ` ${why}` : ''}` }
 }

@@ -16,6 +16,7 @@ const status = (over: Partial<TracesSettingsView> = {}): TracesSettingsView => (
   hubMessage: null,
   lastSentAt: '2026-11-20T10:00:00.000Z',
   lastError: null,
+  retryable: 0,
   updatedAt: '2026-11-20T10:00:00.000Z',
   fields: ['kind', 'tool', 'model', 'duration_ms'],
   ...over,
@@ -39,5 +40,23 @@ describe('traces.signals-settings embed (signals card) (plan/traces-phone-home.m
     render(SignalsCard, { data: { status: status({ hubConfigured: false, hubMessage: 'CONTRIBUTE_HUB_URL is not set', lastError: 'HTTP 400' }), canSwitch: true }, form: null })
     await expect.element(page.getByTestId('signals-not-configured')).toHaveTextContent('CONTRIBUTE_HUB_URL is not set')
     await expect.element(page.getByTestId('signals-last-error')).toHaveTextContent('HTTP 400')
+  })
+
+  it('batches the hub has not taken: owner and admins can send them again; nothing to send, or off, no button', async () => {
+    render(SignalsCard, { data: { status: status({ retryable: 3, lastError: 'HTTP 404' }), canSwitch: false }, form: null })
+    await expect.element(page.getByTestId('signals-retry-failed')).toHaveTextContent('Send failed batches again (3)')
+  })
+
+  it('no button when nothing waits, or while off', async () => {
+    render(SignalsCard, { data: { status: status({ retryable: 0 }), canSwitch: true }, form: null })
+    await expect.element(page.getByTestId('signals-retry-failed')).not.toBeInTheDocument()
+    render(SignalsCard, { data: { status: status({ enabled: false, retryable: 2 }), canSwitch: true }, form: null })
+    await expect.element(page.getByTestId('signals-retry-failed')).not.toBeInTheDocument()
+  })
+
+  it('says how many will be sent again; the switch does not claim "Saved."', async () => {
+    render(SignalsCard, { data: { status: status(), canSwitch: true }, form: { action: 'retryFailed', ok: true, retried: 4 } })
+    await expect.element(page.getByTestId('signals-retry-done')).toHaveTextContent('4 batches will be sent again')
+    await expect.element(page.getByText('Saved.')).not.toBeInTheDocument()
   })
 })

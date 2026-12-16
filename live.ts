@@ -76,7 +76,7 @@ export function tracesTick(ctx: OfficialModuleContext, now?: () => Date): Promis
       newId: randomUUID,
       ...(now ? { now } : {}),
     })
-    if (out.built > 0 || out.sent > 0 || out.failed > 0) console.info('[traces] tick', out)
+    if (out.built > 0 || out.sent > 0 || out.stopped > 0) console.info('[traces] tick', out)
     return out
   })().finally(() => {
     running = null

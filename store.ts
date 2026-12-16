@@ -20,6 +20,10 @@ export type TraceSettings = {
   noticeSeenAt: Date | null
 }
 
+/**
+ * `failed`: refused for good by an exporter before 1.1.0 (worker.ts header); nothing writes it now,
+ * traces.retry_failed puts such batches back to `pending`.
+ */
 export const BATCH_STATES = ['pending', 'sent', 'failed', 'withdrawn'] as const
 export type BatchState = (typeof BATCH_STATES)[number]
 
@@ -53,7 +57,16 @@ export type TraceStore = {
   dueBatches(now: Date, limit: number): Promise<TraceBatch[]>
   markSent(id: string, at: Date): Promise<void>
   markRetry(id: string, error: string, attempts: number, next: Date): Promise<void>
-  markFailed(id: string, error: string): Promise<void>
+  /** The queue pauses: every pending batch due before `until` waits until then (attempts unchanged; never moved earlier). */
+  deferPending(until: Date): Promise<void>
+  /** The most attempts of any pending batch (0 if none): the queue's streak of hub problems. */
+  pendingStreak(): Promise<number>
+  /** Batches sent at or after `since` (the hourly send budget). */
+  sentSince(since: Date): Promise<number>
+  /** Batches the hub has not taken after a problem: `failed` ones, and pending ones waiting for a retry (due after `now`). */
+  retryable(now: Date): Promise<number>
+  /** Those batches (never a withdrawn one) back to pending, due `now`, attempts reset. Returns how many. */
+  retryFailed(now: Date): Promise<number>
   /** Withdrawn from the hub: one batch, or (no id) every sent one. Returns the ids. */
   markWithdrawn(id: string | null, at: Date): Promise<string[]>
   listBatches(limit: number): Promise<TraceBatch[]>

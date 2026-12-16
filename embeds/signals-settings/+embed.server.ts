@@ -3,12 +3,13 @@ import { fail } from '@sveltejs/kit'
 import { pageHost } from 'eigen-sdk/official'
 import { tracesContext } from '../../context'
 import { requireCompanyManager } from '../../members'
-import { settingsGet, settingsSet, TracesError } from '../../service'
+import { retryFailed, settingsGet, settingsSet, TracesError } from '../../service'
 
 /**
  * The traces.signals-settings embed (plan/phase-module-releases.md §11; plan/traces-phone-home.md §4):
  * the product signals card the core's Settings → Company page places. Owner and admins see it (the
- * host page's company.manage); only the owner switches (setSignals = traces.settings_set).
+ * host page's company.manage); only the owner switches (setSignals = traces.settings_set). Owner and
+ * admins can send again what the hub has not taken (retryFailed = traces.retry_failed).
  */
 
 const REASON = 'Only the owner or an admin can change the company name and logo.'
@@ -56,5 +57,23 @@ export const actions: Actions = {
       throw err
     }
     return { action: 'setSignals', ok: true }
+  },
+  retryFailed: async ({ locals }) => {
+    await requireCompanyManager(locals, REASON)
+    try {
+      return { action: 'retryFailed', ok: true, ...(await retryFailed(await tracesDeps())) }
+    } catch (err) {
+      if (!(err instanceof TracesError)) throw err
+      console.error('[settings/company] retryFailed failed', err)
+      return fail(err.code === 'off' ? 409 : 502, {
+        action: 'retryFailed',
+        ...pageHost().errorReport(err, {
+          attempted: 'Sending failed product signals to the makers again (Settings → Company)',
+          input: {},
+          plain: () => err.message,
+          nextSteps: [`retryFailed (modules/traces/service.ts, the traces.retry_failed tool) failed with TracesError code "${err.code}" (off: product signals are switched off).`],
+        }),
+      })
+    }
   },
 }

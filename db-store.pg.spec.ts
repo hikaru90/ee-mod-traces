@@ -60,6 +60,40 @@ describe.skipIf(!url)('traces store (Postgres)', () => {
     expect((await store.getBatch(id))!).toMatchObject({ state: 'withdrawn', withheld: [{ field: 'tool', value: 'a.b' }] })
   })
 
+  it('pauses the queue, counts its streak and the hourly sends, and puts failed and waiting batches back (never a withdrawn one)', async () => {
+    const store = dbTraceStore(db)
+    const now = new Date()
+    const at = (ms: number) => new Date(now.getTime() + ms)
+    const make = async (over: { state: 'pending' | 'failed' | 'withdrawn' | 'sent'; attempts: number; next: Date; sentAt?: Date }) => {
+      const id = randomUUID()
+      batchIds.push(id)
+      await store.createBatch(
+        { id, state: over.state, spanCount: 1, body: { v: 1 }, withheld: [], attempts: over.attempts, nextAttemptAt: over.next, lastError: null, createdAt: now, sentAt: null, withdrawnAt: null },
+        {},
+      )
+      if (over.sentAt) await store.markSent(id, over.sentAt)
+      return id
+    }
+    const due = await make({ state: 'pending', attempts: 0, next: at(-1000) })
+    const later = await make({ state: 'pending', attempts: 3, next: at(3_600_000) })
+    const failed = await make({ state: 'failed', attempts: 0, next: at(-1000) })
+    const withdrawn = await make({ state: 'withdrawn', attempts: 0, next: at(-1000) })
+    await make({ state: 'pending', attempts: 0, next: at(-1000), sentAt: at(-60_000) })
+
+    expect(await store.pendingStreak()).toBeGreaterThanOrEqual(3)
+    expect(await store.sentSince(at(-120_000))).toBeGreaterThanOrEqual(1)
+    await store.deferPending(at(60_000))
+    expect((await store.getBatch(due))!.nextAttemptAt).toEqual(at(60_000))
+    expect((await store.getBatch(later))!.nextAttemptAt).toEqual(at(3_600_000))
+
+    const before = await store.retryable(now)
+    expect(before).toBeGreaterThanOrEqual(3)
+    expect(await store.retryFailed(now)).toBe(before)
+    for (const id of [due, later, failed]) expect((await store.getBatch(id))!).toMatchObject({ state: 'pending', attempts: 0, nextAttemptAt: now })
+    expect((await store.getBatch(withdrawn))!.state).toBe('withdrawn')
+    expect(await store.retryable(now)).toBe(0)
+  })
+
   it('caches verdicts per (field, value)', async () => {
     const store = dbTraceStore(db)
     await store.verdicts.put({ field: 'tool', value: 'pgspec.one' }, 'usage_meta', new Date())

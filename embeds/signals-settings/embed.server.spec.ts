@@ -53,9 +53,24 @@ describe('traces.signals-settings embed (Settings → Company, plan/traces-phone
     expect(await actions.setSignals!(ev(switchForm('maybe')))).toMatchObject({ status: 400 })
   })
 
-  it.each(['member', null])('a %s gets 403 — the card and the switch', async (role) => {
+  it('owner and admins send failed batches again (traces.retry_failed); refused while off', async () => {
+    const store = (deps.current as { store: ReturnType<typeof memoryTraceStore> }).store
+    const id = '00000000-0000-4000-8000-000000000201'
+    await store.createBatch(
+      { id, state: 'failed', spanCount: 1, body: {}, withheld: [], attempts: 0, nextAttemptAt: new Date(0), lastError: 'HTTP 400', createdAt: new Date('2026-11-20T00:00:00Z'), sentAt: null, withdrawnAt: null },
+      {},
+    )
+    expect(((await load(ev())) as { status: { retryable: number } }).status.retryable).toBe(1)
+    expect(await actions.retryFailed!(ev())).toEqual({ action: 'retryFailed', ok: true, retried: 1 })
+    expect((await store.getBatch(id))!.state).toBe('pending')
+    await store.setEnabled(false, 'u-owner', new Date(0))
+    expect(await actions.retryFailed!(ev())).toMatchObject({ status: 409, data: { action: 'retryFailed' } })
+  })
+
+  it.each(['member', null])('a %s gets 403 — the card, the switch and sending again', async (role) => {
     roleMock.mockResolvedValue(role)
     await expect(load(ev())).rejects.toMatchObject({ status: 403 })
     await expect(actions.setSignals!(ev(switchForm('off')))).rejects.toMatchObject({ status: 403 })
+    await expect(actions.retryFailed!(ev())).rejects.toMatchObject({ status: 403 })
   })
 })

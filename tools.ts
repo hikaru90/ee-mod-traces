@@ -1,12 +1,13 @@
 import { z } from 'zod'
 import type { ToolContext, ToolDescriptor } from 'eigen-sdk/official'
 import { TRACES_MODULE_ID } from './manifest'
-import { noticeGet, noticeSeen, sentGet, sentList, settingsGet, settingsSet, withdraw, TracesError, type TracesActor, type TracesDeps } from './service'
+import { noticeGet, noticeSeen, retryFailed, sentGet, sentList, settingsGet, settingsSet, withdraw, TracesError, type TracesActor, type TracesDeps } from './service'
 
 /**
  * traces.* kernel tools (plan/traces-phone-home.md §4): the same reads and acts as Settings →
  * Company → "Product signals" and "What was sent", so `ee tool run traces.sent_list` and the
- * agent see exactly what the page shows. The switch and withdrawing are the owner's.
+ * agent see exactly what the page shows. The switch and withdrawing are the owner's; sending again
+ * what the hub has not taken (traces.retry_failed) is the owner's or an admin's.
  */
 
 const listInput = z.object({ limit: z.number().int().min(1).max(500).default(50) }).strict()
@@ -52,7 +53,7 @@ export function createTracesTools(opts: { deps: () => Promise<TracesDeps>; roleO
     {
       name: 'traces.settings_get',
       module: TRACES_MODULE_ID,
-      summary: 'Whether this box shares product signals with the makers (on by default), the only fields a signal has, the last send and the last problem.',
+      summary: 'Whether this box shares product signals with the makers (on by default), the only fields a signal has, the last send, the last problem, and how many batches the hub has not taken yet (retryable: failed or waiting for a retry).',
       auditClass: 'read',
       inputSchema: z.object({}).strict(),
       permission: { roles: ['owner', 'admin', 'agent'] },
@@ -96,6 +97,16 @@ export function createTracesTools(opts: { deps: () => Promise<TracesDeps>; roleO
       inputSchema: z.object({}).strict(),
       permission: { roles: ['owner', 'admin'] },
       handler: async (ctx) => noticeSeen(await deps(), await actorOf(ctx)),
+    },
+    {
+      name: 'traces.retry_failed',
+      module: TRACES_MODULE_ID,
+      summary: 'Owner or admin: send again every batch of product signals the makers’ hub has not taken — the ones marked failed and the ones waiting for a retry — due now, attempts reset (never a withdrawn one). Returns how many. Refused while sharing is off.',
+      auditClass: 'mutate',
+      activity: (_input: unknown, out: unknown) => `Queued ${(out as { retried: number }).retried} product signal batches the hub had not taken to be sent again`,
+      inputSchema: z.object({}).strict(),
+      permission: { roles: ['owner', 'admin'] },
+      handler: async () => retryFailed(await deps()),
     },
   ]
 }

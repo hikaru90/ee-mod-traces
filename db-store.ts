@@ -2,7 +2,7 @@ import type { TraceValueChoice } from './decision-kinds'
 import type { Withheld } from './spans'
 import type { BatchState, TraceBatch, TraceCursor, TraceSource, TraceStore } from './store'
 import { randomBytes } from 'node:crypto'
-import { and, asc, desc, eq, inArray, lte } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, gte, inArray, lt, lte, max, or } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type * as schema from './schema'
 import { traceBatch, traceExportCursor, traceShareSettings, traceValueVerdict } from './schema'
@@ -14,6 +14,9 @@ export type TracesDb = PostgresJsDatabase<typeof schema>
 /** TraceStore over Postgres (schema.ts: migrations 0201/0204, adopted into mod_traces; no RLS). */
 
 type BatchRow = typeof traceBatch.$inferSelect
+
+/** Not taken by the hub after a problem: failed (before 1.1.0), or pending and waiting for a retry. Never withdrawn. */
+const retryableAt = (now: Date) => or(eq(traceBatch.state, 'failed'), and(eq(traceBatch.state, 'pending'), gt(traceBatch.nextAttemptAt, now)))
 
 const toBatch = (r: BatchRow): TraceBatch => ({
   id: r.id,
@@ -120,8 +123,31 @@ export function dbTraceStore(db: TracesDb): TraceStore {
     async markRetry(id, error, attempts, next) {
       await db.update(traceBatch).set({ lastError: error, attempts, nextAttemptAt: next }).where(eq(traceBatch.id, id))
     },
-    async markFailed(id, error) {
-      await db.update(traceBatch).set({ state: 'failed', lastError: error }).where(eq(traceBatch.id, id))
+    async deferPending(until) {
+      await db
+        .update(traceBatch)
+        .set({ nextAttemptAt: until })
+        .where(and(eq(traceBatch.state, 'pending'), lt(traceBatch.nextAttemptAt, until)))
+    },
+    async pendingStreak() {
+      const [r] = await db.select({ n: max(traceBatch.attempts) }).from(traceBatch).where(eq(traceBatch.state, 'pending'))
+      return r?.n ?? 0
+    },
+    async sentSince(since) {
+      const [r] = await db.select({ n: count() }).from(traceBatch).where(gte(traceBatch.sentAt, since))
+      return r?.n ?? 0
+    },
+    async retryable(now) {
+      const [r] = await db.select({ n: count() }).from(traceBatch).where(retryableAt(now))
+      return r?.n ?? 0
+    },
+    async retryFailed(now) {
+      const rows = await db
+        .update(traceBatch)
+        .set({ state: 'pending', attempts: 0, nextAttemptAt: now })
+        .where(retryableAt(now))
+        .returning({ id: traceBatch.id })
+      return rows.length
     },
     async markWithdrawn(id, at) {
       const rows = await db

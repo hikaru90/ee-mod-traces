@@ -10,7 +10,7 @@ import { TRACE_PATHS, hubAnswer, type TraceHub } from './worker'
 
 export class TracesError extends Error {
   constructor(
-    readonly code: 'forbidden' | 'not_found' | 'upstream' | 'not_configured',
+    readonly code: 'forbidden' | 'not_found' | 'upstream' | 'not_configured' | 'off',
     message: string,
   ) {
     super(message)
@@ -45,6 +45,8 @@ export type TracesSettingsView = {
   hubMessage: string | null
   lastSentAt: string | null
   lastError: string | null
+  /** Batches the hub has not taken after a problem (failed, or waiting for a retry): "Send failed batches again (N)". */
+  retryable: number
   updatedAt: string
   /** The only fields a span has (Tier A, §2): the page shows them. */
   fields: readonly string[]
@@ -84,6 +86,7 @@ export async function settingsGet(d: TracesDeps): Promise<TracesSettingsView> {
     hubMessage: cfg.ok ? null : cfg.message,
     lastSentAt: iso(s.lastSentAt),
     lastError: s.lastError,
+    retryable: await d.store.retryable(d.now()),
     updatedAt: s.updatedAt.toISOString(),
     fields: SPAN_FIELDS,
   }
@@ -108,6 +111,18 @@ export async function withdraw(d: TracesDeps, actor: TracesActor, batchId: strin
   // 404: the hub has nothing (left) of it — withdrawn either way.
   if (!(res.status >= 200 && res.status < 300) && res.status !== 404) throw new TracesError('upstream', hubAnswer(res))
   return { withdrawn: await d.store.markWithdrawn(batchId, d.now()) }
+}
+
+/**
+ * Send again what the hub has not taken (traces.retry_failed): every `failed` batch (refused for
+ * good before 1.1.0) and every batch waiting for a retry goes back to pending, due now, attempts
+ * reset; the next ticks send them oldest first within the hourly budget (worker.ts header). Never a
+ * withdrawn one. Owner and admins (sharing itself stays the owner's switch); refused while off.
+ */
+export async function retryFailed(d: TracesDeps): Promise<{ retried: number }> {
+  const s = await d.store.settings()
+  if (!s.enabled) throw new TracesError('off', 'Product signals are switched off, so nothing would be sent. The owner switches them on in Settings → Company first.')
+  return { retried: await d.store.retryFailed(d.now()) }
 }
 
 /** The owner's switch. Off with `withdraw`: everything sent is deleted from the hub too. */

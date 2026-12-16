@@ -74,6 +74,33 @@ describe('traces.* tools (plan/traces-phone-home.md §4)', () => {
     expect((await bad.store.getBatch(BATCH))!.state).toBe('sent')
   })
 
+  it('retry_failed: owner or admin sends again what the hub has not taken — failed and waiting batches, never a withdrawn one', async () => {
+    const { store, tools } = setup()
+    const now = new Date('2026-11-21T00:00:00Z')
+    const base = { spanCount: 1, body: {}, withheld: [], lastError: 'HTTP 404', createdAt: new Date('2026-11-20T00:00:00Z'), sentAt: null, withdrawnAt: null }
+    const id = (n: number) => `00000000-0000-4000-8000-00000000010${n}`
+    await store.createBatch({ ...base, id: id(1), state: 'failed', attempts: 0, nextAttemptAt: new Date(0) }, {})
+    await store.createBatch({ ...base, id: id(2), state: 'pending', attempts: 4, nextAttemptAt: new Date('2026-11-21T03:00:00Z') }, {})
+    await store.createBatch({ ...base, id: id(3), state: 'pending', attempts: 0, nextAttemptAt: new Date(0) }, {})
+    await store.createBatch({ ...base, id: id(4), state: 'withdrawn', attempts: 0, nextAttemptAt: new Date(0), withdrawnAt: new Date(0) }, {})
+    const retry = tools.get('traces.retry_failed')!
+    expect(retry.permission.roles).toEqual(['owner', 'admin'])
+    expect(retry.auditClass).toBe('mutate')
+    expect(((await tools.get('traces.settings_get')!.handler(ctx(['admin']), {})) as { retryable: number }).retryable).toBe(2)
+    expect(await retry.handler(ctx(['admin']), {})).toEqual({ retried: 2 })
+    expect((await store.getBatch(id(1)))!).toMatchObject({ state: 'pending', attempts: 0, nextAttemptAt: now })
+    expect((await store.getBatch(id(2)))!).toMatchObject({ state: 'pending', attempts: 0, nextAttemptAt: now })
+    expect((await store.getBatch(id(4)))!.state).toBe('withdrawn')
+    expect(((await tools.get('traces.settings_get')!.handler(ctx(['admin']), {})) as { retryable: number }).retryable).toBe(0)
+    expect(retry.activity!({}, { retried: 2 })).toMatch(/2 product signal batches/)
+  })
+
+  it('retry_failed is refused while sharing is off (nothing would be sent)', async () => {
+    const { store, tools } = setup()
+    await store.setEnabled(false, 'owner-1', new Date(0))
+    await expect(tools.get('traces.retry_failed')!.handler(ctx(['owner']), {})).rejects.toThrow(/switched off/)
+  })
+
   it('the agent on its own cannot switch or withdraw', async () => {
     const { tools } = setup()
     await expect(tools.get('traces.settings_set')!.handler(ctx(['owner'], 'agent'), { enabled: false })).rejects.toThrow(/not the agent/)

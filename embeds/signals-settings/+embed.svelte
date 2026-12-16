@@ -11,11 +11,13 @@
    * field list; the last send and problem; the owner's switch (off can also delete everything
    * sent). Admins see it read-only. "What was sent" lists every batch and its exact JSON.
    * The traces.signals-settings embed (plan/phase-module-releases.md §11), placed by the core's
-   * Settings → Company page; its switch posts to this embed's own setSignals action.
+   * Settings → Company page; its switch posts to this embed's own setSignals action. Batches the
+   * hub has not taken yet (refused, or waiting for a retry) show with "Send failed batches again"
+   * for owner and admins (retryFailed = traces.retry_failed).
    */
   type Props = {
     data: { status: TracesSettingsView; canSwitch: boolean }
-    form: { error?: string; agent?: PageAgentReport; ok?: boolean } | null
+    form: { action?: 'setSignals' | 'retryFailed'; error?: string; agent?: PageAgentReport; ok?: boolean; retried?: number } | null
   }
   let { data, form }: Props = $props()
 
@@ -23,10 +25,12 @@
   const m = messageFns(tracesMessages, uiLocale)
   const status = $derived(data.status)
   const canSwitch = $derived(data.canSwitch)
-  const result = $derived(form)
+  const result = $derived(form?.action === 'retryFailed' ? null : form)
+  const retryResult = $derived(form?.action === 'retryFailed' ? form : null)
 
   let withdraw = $state(false)
   let busy = $state(false)
+  let retrying = $state(false)
   const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
   const when = (iso: string) => dateFmt.format(new Date(iso))
 </script>
@@ -67,6 +71,31 @@
       <p class="text-foreground/70 [overflow-wrap:anywhere]" data-testid="signals-last-error">{m.traces_last_problem({ error: status.lastError })}</p>
     {/if}
   </div>
+
+  {#if status.enabled && status.retryable > 0}
+    <form
+      method="post"
+      action="?/retryFailed"
+      class="space-y-2"
+      use:enhance={() => {
+        retrying = true
+        return async ({ update }) => {
+          await update({ reset: false })
+          retrying = false
+        }
+      }}
+    >
+      <p class="text-xs text-foreground/60">{m.traces_retry_note({ count: status.retryable })}</p>
+      <Button type="submit" size="sm" variant="outline" disabled={retrying} data-testid="signals-retry-failed">
+        {m.traces_retry_failed({ count: status.retryable })}
+      </Button>
+    </form>
+  {/if}
+  {#if retryResult?.error}
+    <ErrorNotice class="text-xs" error={retryResult.error} agent={retryResult.agent ?? null} attempted={m.traces_attempted_retry()} />
+  {:else if retryResult?.ok}
+    <p class="text-xs text-foreground/60" role="status" data-testid="signals-retry-done">{m.traces_retry_done({ count: retryResult.retried ?? 0 })}</p>
+  {/if}
 
   {#if canSwitch}
     <form

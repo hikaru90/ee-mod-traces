@@ -1,6 +1,8 @@
 import type { TraceBatch, TraceCursor, TraceSettings, TraceSource, TraceStore } from './store'
 import { memoryVerdictCache } from './value-kind'
 
+const isRetryable = (b: TraceBatch, now: Date) => b.state === 'failed' || (b.state === 'pending' && b.nextAttemptAt > now)
+
 /** In-memory TraceStore for unit tests (db-store.ts is the real one; db-store.pg.spec.ts checks they agree). */
 export function memoryTraceStore(salt = 'test-salt'): TraceStore & { batches: Map<string, TraceBatch>; cursors: Map<TraceSource, TraceCursor> } {
   let s: TraceSettings | null = null
@@ -49,8 +51,22 @@ export function memoryTraceStore(salt = 'test-salt'): TraceStore & { batches: Ma
     async markRetry(id, error, attempts, next) {
       patch(id, { lastError: error, attempts, nextAttemptAt: next })
     },
-    async markFailed(id, error) {
-      patch(id, { state: 'failed', lastError: error })
+    async deferPending(until) {
+      for (const b of batches.values()) if (b.state === 'pending' && b.nextAttemptAt < until) patch(b.id, { nextAttemptAt: until })
+    },
+    async pendingStreak() {
+      return Math.max(0, ...[...batches.values()].filter((b) => b.state === 'pending').map((b) => b.attempts))
+    },
+    async sentSince(since) {
+      return [...batches.values()].filter((b) => b.sentAt !== null && b.sentAt >= since).length
+    },
+    async retryable(now) {
+      return [...batches.values()].filter((b) => isRetryable(b, now)).length
+    },
+    async retryFailed(now) {
+      const ids = [...batches.values()].filter((b) => isRetryable(b, now)).map((b) => b.id)
+      for (const i of ids) patch(i, { state: 'pending', attempts: 0, nextAttemptAt: now })
+      return ids.length
     },
     async markWithdrawn(id, at) {
       const ids = [...batches.values()].filter((b) => b.state === 'sent' && (id === null || b.id === id)).map((b) => b.id)
