@@ -13,7 +13,7 @@ import type { TraceStats } from '../../../../view'
  */
 
 const REASON = 'Only the owner or an admin can see the company’s traces.'
-const FILTERS = ['since', 'until', 'who', 'kind', 'outcome'] as const
+const FILTERS = ['since', 'until', 'user_id', 'who', 'kind', 'outcome'] as const
 
 /** A date input (YYYY-MM-DD) or an ISO time → an ISO time; a day's `until` is the end of that day. */
 function isoOf(v: string | null, endOfDay: boolean): string | null {
@@ -34,7 +34,7 @@ export const load = (async ({ locals, url }) => {
   try {
     const [stats, list, open] = await Promise.all([
       run<TraceStats>('traces.stats', period),
-      run<{ traces: TraceSummary[]; total: number; truncated: boolean }>('traces.list', { ...period, who: q.who, kind: q.kind, outcome: q.outcome, limit: 100 }),
+      run<{ traces: TraceSummary[]; total: number; truncated: boolean }>('traces.list', { ...period, user_id: q.user_id, who: q.who, kind: q.kind, outcome: q.outcome, limit: 100 }),
       traceId && traceAt ? run<{ trace: TraceSummary; spans: Span[] }>('traces.get', { id: traceId, at: traceAt }) : Promise.resolve(null),
     ])
     return { filters: q, stats, list, open, error: null, agent: null }

@@ -1,29 +1,50 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolContext } from 'eigen-sdk/official'
-import { ROWS } from './fixtures'
-import { TRACES_TOOL_NAMES } from './manifest'
+import { NAMES, ROWS } from './fixtures'
+import { SHARING_REMOVED, type LegacyDb } from './legacy'
+import { TRACES_DEPRECATED_TOOL_NAMES, TRACES_TOOL_NAMES } from './manifest'
 import { rowsReader } from './testing'
 import { createTracesTools } from './tools'
 
+/** The old tables as drizzle reads them: one batch sent before 2.0, the settings row still saying on. */
+const BATCH = { id: '00000000-0000-4000-8000-000000000001', state: 'sent', spanCount: 2, withheld: [], body: { v: 1 }, createdAt: new Date('2026-11-20T00:00:00Z'), sentAt: new Date('2026-11-20T00:01:00Z'), withdrawnAt: null, lastError: null }
+const chain = (rows: unknown[]) => {
+  const q: Record<string, unknown> = {}
+  for (const k of ['from', 'orderBy', 'where']) q[k] = () => q
+  q.limit = async () => rows
+  q.then = (res: (v: unknown) => void) => res(rows)
+  return q
+}
+const legacyDb = { select: (cols?: unknown) => chain(cols ? [{ lastSentAt: BATCH.sentAt }] : [BATCH]) } as unknown as LegacyDb
+
 const ctx = { principal: { id: 'admin-1', kind: 'human', roles: ['admin', 'member'] } } as unknown as ToolContext
-const tools = new Map(createTracesTools({ reader: () => rowsReader(ROWS), now: () => new Date('2026-12-11T00:00:00Z') }).map((t) => [t.name, t]))
+const tools = new Map(createTracesTools({ reader: () => rowsReader(ROWS), names: NAMES, legacyDb: async () => legacyDb, now: () => new Date('2026-12-11T00:00:00Z') }).map((t) => [t.name, t]))
 
 describe('traces.* tools (plan hubs-to-cloud.md P5)', () => {
-  it('declares exactly the manifest tools: reads, owner and admins', () => {
-    expect([...tools.keys()]).toEqual([...TRACES_TOOL_NAMES])
-    for (const t of tools.values()) {
+  it('declares exactly the manifest tools; the new ones are reads for owner and admins', () => {
+    expect([...tools.keys()]).toEqual([...TRACES_TOOL_NAMES, ...TRACES_DEPRECATED_TOOL_NAMES])
+    for (const t of TRACES_TOOL_NAMES.map((n) => tools.get(n)!)) {
       expect(t.auditClass).toBe('read')
       expect(t.permission.roles).toEqual(['owner', 'admin'])
     }
   })
 
-  it('nothing to send: no tool of 1.x is left', () => {
-    for (const gone of ['traces.sent_list', 'traces.sent_get', 'traces.settings_get', 'traces.settings_set', 'traces.withdraw', 'traces.notice_get', 'traces.notice_seen', 'traces.retry_failed'])
-      expect(tools.has(gone)).toBe(false)
+  it('the deprecated 1.x writes always refuse; retry_failed (never released) is gone', async () => {
+    for (const n of ['traces.settings_set', 'traces.withdraw', 'traces.notice_seen'])
+      await expect(tools.get(n)!.handler(ctx, { enabled: true })).rejects.toThrow(SHARING_REMOVED)
+    expect(tools.has('traces.retry_failed')).toBe(false)
+  })
+
+  it('the deprecated 1.x reads answer honestly from the old tables: sharing is off for good', async () => {
+    expect(await tools.get('traces.settings_get')!.handler(ctx, {})).toEqual({ enabled: false, removed: SHARING_REMOVED, lastSentAt: '2026-11-20T00:01:00.000Z' })
+    expect(await tools.get('traces.notice_get')!.handler(ctx, {})).toEqual({ notice: null, removed: SHARING_REMOVED })
+    expect(await tools.get('traces.sent_list')!.handler(ctx, {})).toMatchObject({ removed: SHARING_REMOVED, batches: [{ id: BATCH.id, state: 'sent', spanCount: 2 }] })
+    expect(await tools.get('traces.sent_get')!.handler(ctx, { id: BATCH.id })).toMatchObject({ body: { v: 1 } })
   })
 
   it('list → get → stats', async () => {
-    const list = (await tools.get('traces.list')!.handler(ctx, { kind: 'run' })) as { traces: Array<{ id: string; at: string }> }
+    const list = (await tools.get('traces.list')!.handler(ctx, { kind: 'run' })) as { traces: Array<{ id: string; at: string; userName: string }> }
+    expect(list.traces[0]!.userName).toBe('Ana')
     const [t] = list.traces
     const one = (await tools.get('traces.get')!.handler(ctx, { id: t!.id, at: t!.at })) as { trace: { steps: number } }
     expect(one.trace.steps).toBe(4)

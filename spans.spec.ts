@@ -17,7 +17,7 @@ describe('local spans (plan hubs-to-cloud.md P5)', () => {
 
   it('a trace summary: worst outcome, steps, tokens, the run’s own cost (never also its calls’)', () => {
     const t = summarize('r1', [RUN, LLM1, LLM2, TOOL_FAIL])
-    expect(t).toMatchObject({ id: 'r1', kind: 'run', who: 'coworker', steps: 4, tokensIn: 300, tokensOut: 60, costUsd: 0.05, outcome: 'error', durationMs: 9000 })
+    expect(t).toMatchObject({ id: 'r1', kind: 'run', who: 'coworker', userId: 'u-ana', userName: null, steps: 4, tokensIn: 300, tokensOut: 60, costUsd: 0.05, outcome: 'error', durationMs: 9000 })
   })
 
   it('a lone tool call without via was a person', () => {

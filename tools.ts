@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import type { ToolDescriptor } from 'eigen-sdk/official'
 import { TRACES_MODULE_ID } from './manifest'
-import { getTrace, listTraces, TRACE_SOURCES, traceStats, type TraceReader } from './view'
+import { legacySentGet, legacySentList, legacySettingsGet, SHARING_REMOVED, SharingRemovedError, type LegacyDb } from './legacy'
+import { getTrace, listTraces, TRACE_SOURCES, traceStats, type MemberNames, type TraceReader } from './view'
 
 /**
  * traces.* kernel tools (plan hubs-to-cloud.md P5): the company's own traces, read on its own box and
@@ -17,6 +18,7 @@ const period = {
 export const listInput = z
   .object({
     ...period,
+    user_id: z.string().min(1).max(200).nullable().default(null).describe('only traces this member started (userId as traces.list reports it)'),
     who: z.string().min(1).max(64).nullable().default(null).describe('person | agent | coworker | job | ee | kernel (as traces.list reports it)'),
     kind: z.enum(TRACE_SOURCES).nullable().default(null),
     outcome: z.enum(['ok', 'error', 'stopped', 'rolled_back']).nullable().default(null),
@@ -28,19 +30,84 @@ export const statsInput = z.object(period).strict()
 
 const ROLES = { roles: ['owner', 'admin'] }
 
-/** `reader`: the core's trace rows (ctx.traces, read again on every call); `now`: the clock. */
-export function createTracesTools(opts: { reader: () => TraceReader; now?: () => Date }): ToolDescriptor[] {
+/** The 1.x sharing tools, kept deprecated for the contract window (legacy.ts): honest reads, refused writes, no UI. */
+const DEPRECATED = 'Deprecated: sharing product signals was removed (traces are never sent anywhere); use traces.list / traces.get / traces.stats. '
+const refuse = async (): Promise<never> => {
+  throw new SharingRemovedError()
+}
+
+function deprecatedTools(db: () => Promise<LegacyDb>): ToolDescriptor[] {
+  const empty = z.object({}).passthrough()
+  const write = (name: string, summary: string): ToolDescriptor => ({
+    name,
+    module: TRACES_MODULE_ID,
+    summary: `${DEPRECATED}${summary} Always refused: ${SHARING_REMOVED}`,
+    auditClass: 'mutate',
+    inputSchema: empty,
+    permission: { roles: ['owner', 'admin'] },
+    handler: refuse,
+  })
+  const sentListInput = z.object({ limit: z.number().int().min(1).max(500).default(50) }).strict()
+  const sentGetInput = z.object({ id: z.uuid() }).strict()
+  return [
+    {
+      name: 'traces.sent_list',
+      module: TRACES_MODULE_ID,
+      summary: `${DEPRECATED}The batches this box sent before 2.0, as kept locally.`,
+      auditClass: 'read',
+      inputSchema: sentListInput,
+      permission: { roles: ['owner', 'admin', 'agent'] },
+      handler: async (_ctx, input) => legacySentList(await db(), sentListInput.parse(input).limit),
+    },
+    {
+      name: 'traces.sent_get',
+      module: TRACES_MODULE_ID,
+      summary: `${DEPRECATED}One batch sent before 2.0, as kept locally.`,
+      auditClass: 'read',
+      inputSchema: sentGetInput,
+      permission: { roles: ['owner', 'admin', 'agent'] },
+      handler: async (_ctx, input) => legacySentGet(await db(), sentGetInput.parse(input).id),
+    },
+    {
+      name: 'traces.settings_get',
+      module: TRACES_MODULE_ID,
+      summary: `${DEPRECATED}Always enabled: false, with a removed note.`,
+      auditClass: 'read',
+      inputSchema: empty,
+      permission: { roles: ['owner', 'admin', 'agent'] },
+      handler: async () => legacySettingsGet(await db()),
+    },
+    {
+      name: 'traces.notice_get',
+      module: TRACES_MODULE_ID,
+      summary: `${DEPRECATED}There is no notice any more: always null, with a removed note.`,
+      auditClass: 'read',
+      inputSchema: empty,
+      permission: { roles: ['owner', 'admin', 'agent'] },
+      handler: async () => ({ notice: null, removed: SHARING_REMOVED }),
+    },
+    write('traces.settings_set', 'Switched sharing on or off.'),
+    write('traces.withdraw', 'Deleted sent batches from the makers’ hub.'),
+    write('traces.notice_seen', 'Marked the sharing notice seen.'),
+  ]
+}
+
+/**
+ * `reader`: the core's trace rows (ctx.traces, read again on every call); `names`: member names
+ * (ctx.directory); `legacyDb`: the old tables, for the deprecated tools only; `now`: the clock.
+ */
+export function createTracesTools(opts: { reader: () => TraceReader; names: MemberNames; legacyDb: () => Promise<LegacyDb>; now?: () => Date }): ToolDescriptor[] {
   const now = opts.now ?? (() => new Date())
   return [
     {
       name: 'traces.list',
       module: TRACES_MODULE_ID,
       summary:
-        'Recent traces of this company (kept on this box, never sent anywhere): when, who started it, kind, what ran, steps, tokens, cost, outcome. Filters since/until (default the last 7 days, at most 90), who, kind, outcome; newest first, limit.',
+        'Recent traces of this company (kept on this box, never sent anywhere): when, who started it (userId, userName), kind, what ran, steps, tokens, cost, outcome. Filters since/until (default the last 7 days, at most 90), user_id, who, kind, outcome; newest first, limit.',
       auditClass: 'read',
       inputSchema: listInput,
       permission: ROLES,
-      handler: async (_ctx, input) => listTraces(opts.reader(), listInput.parse(input), now()),
+      handler: async (_ctx, input) => listTraces(opts.reader(), opts.names, listInput.parse(input), now()),
     },
     {
       name: 'traces.get',
@@ -49,7 +116,7 @@ export function createTracesTools(opts: { reader: () => TraceReader; now?: () =>
       auditClass: 'read',
       inputSchema: getInput,
       permission: ROLES,
-      handler: async (_ctx, input) => getTrace(opts.reader(), getInput.parse(input)),
+      handler: async (_ctx, input) => getTrace(opts.reader(), opts.names, getInput.parse(input)),
     },
     {
       name: 'traces.stats',
@@ -61,5 +128,6 @@ export function createTracesTools(opts: { reader: () => TraceReader; now?: () =>
       permission: ROLES,
       handler: async (_ctx, input) => traceStats(opts.reader(), statsInput.parse(input), now()),
     },
+    ...deprecatedTools(opts.legacyDb),
   ]
 }

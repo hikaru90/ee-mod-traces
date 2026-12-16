@@ -32,6 +32,8 @@ const GET_BEFORE_MS = 3_600_000
 const GET_AFTER_MS = DAY
 
 export type TraceReader = Pick<BoxTraceServices, 'read'>
+/** Member names by user id (ctx.directory: members, then former members as they read now). */
+export type MemberNames = () => Promise<ReadonlyMap<string, string>>
 
 export class TracesError extends Error {
   constructor(
@@ -86,6 +88,7 @@ export type ListInput = {
   since?: string | null
   until?: string | null
   who?: string | null
+  user_id?: string | null
   kind?: TraceSourceName | null
   outcome?: SpanOutcome | null
   limit: number
@@ -93,6 +96,7 @@ export type ListInput = {
 
 export async function listTraces(
   reader: TraceReader,
+  names: MemberNames,
   input: ListInput,
   now: Date,
 ): Promise<{ since: string; until: string; traces: TraceSummary[]; total: number; truncated: boolean }> {
@@ -101,19 +105,27 @@ export async function listTraces(
   const all = [...groupTraces(rows)].map(([id, g]) => summarize(id, g))
   const matching = all
     .filter((t) => (input.who ? t.who === input.who : true))
+    .filter((t) => (input.user_id ? t.userId === input.user_id : true))
     .filter((t) => (input.kind ? t.kind === input.kind : true))
     .filter((t) => (input.outcome ? t.outcome === input.outcome : true))
     .sort((a, b) => b.at.localeCompare(a.at))
-  return { since: period.since.toISOString(), until: period.until.toISOString(), traces: matching.slice(0, input.limit), total: matching.length, truncated }
+  const shown = matching.slice(0, input.limit)
+  if (shown.some((t) => t.userId)) {
+    const byId = await names()
+    for (const t of shown) t.userName = t.userId ? (byId.get(t.userId) ?? null) : null
+  }
+  return { since: period.since.toISOString(), until: period.until.toISOString(), traces: shown, total: matching.length, truncated }
 }
 
-export async function getTrace(reader: TraceReader, input: { id: string; at: string }): Promise<{ trace: TraceSummary; spans: Span[] }> {
+export async function getTrace(reader: TraceReader, names: MemberNames, input: { id: string; at: string }): Promise<{ trace: TraceSummary; spans: Span[] }> {
   const at = new Date(input.at)
   if (Number.isNaN(at.getTime())) throw new TracesError('invalid_period', 'at must be an ISO time (the trace’s start, as traces.list gives it).')
   const { rows } = await readPeriod(reader, { since: new Date(at.getTime() - GET_BEFORE_MS), until: new Date(at.getTime() + GET_AFTER_MS) })
   const mine = groupTraces(rows).get(input.id)
   if (!mine) throw new TracesError('not_found', `No trace ${input.id} around ${input.at}.`)
-  return { trace: summarize(input.id, mine), spans: spanTree(mine) }
+  const trace = summarize(input.id, mine)
+  if (trace.userId) trace.userName = (await names()).get(trace.userId) ?? null
+  return { trace, spans: spanTree(mine) }
 }
 
 export type TraceStats = {

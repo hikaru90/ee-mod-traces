@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MemberRole } from 'eigen-sdk/official'
-import { ROWS, T0 } from '../../../../fixtures'
+import { NAMES, ROWS, T0 } from '../../../../fixtures'
 import { bindTestPageHost, rowsReader } from '../../../../testing'
 import { createTracesTools } from '../../../../tools'
 import { load } from './+page.server'
 
 const roleMock = vi.fn(async (_id: string): Promise<MemberRole | null> => 'admin')
-const tools = new Map(createTracesTools({ reader: () => rowsReader(ROWS), now: () => new Date('2026-12-11T00:00:00Z') }).map((t) => [t.name, t]))
+const tools = new Map(createTracesTools({ reader: () => rowsReader(ROWS), names: NAMES, legacyDb: async () => { throw new Error('not read by the page') }, now: () => new Date('2026-12-11T00:00:00Z') }).map((t) => [t.name, t]))
 const ran: string[] = []
 bindTestPageHost(
   (id) => roleMock(id),

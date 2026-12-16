@@ -43,6 +43,13 @@
     for (const [k, v] of Object.entries(data.filters)) if (v) q.set(k, v)
     return `/settings/company/signals${q.size ? `?${q}` : ''}`
   })
+  /** The people in the traces shown (and the one filtered on), for the Person filter. */
+  const people = $derived.by(() => {
+    const byId = new Map<string, string>()
+    for (const t of data.list?.traces ?? []) if (t.userId) byId.set(t.userId, t.userName ?? t.userId)
+    if (data.filters.user_id && !byId.has(data.filters.user_id)) byId.set(data.filters.user_id, data.filters.user_id)
+    return [...byId].sort((a, b) => a[1].localeCompare(b[1]))
+  })
   const dateOnly = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : '')
 </script>
 
@@ -74,6 +81,13 @@
   <form method="get" class="flex flex-wrap items-end gap-3 text-xs" data-testid="traces-filters">
     <label class="flex flex-col gap-1">{m.traces_since()}<input type="date" name="since" value={dateOnly(data.filters.since)} class="rounded border border-border bg-background px-2 py-1" /></label>
     <label class="flex flex-col gap-1">{m.traces_until()}<input type="date" name="until" value={dateOnly(data.filters.until)} class="rounded border border-border bg-background px-2 py-1" /></label>
+    <label class="flex flex-col gap-1"
+      >{m.traces_person()}
+      <select name="user_id" class="rounded border border-border bg-background px-2 py-1">
+        <option value="">{m.traces_any()}</option>
+        {#each people as [id, name] (id)}<option value={id} selected={data.filters.user_id === id}>{name}</option>{/each}
+      </select>
+    </label>
     <label class="flex flex-col gap-1"
       >{m.traces_who()}
       <select name="who" class="rounded border border-border bg-background px-2 py-1">
@@ -118,7 +132,7 @@
   {#if data.open}
     <section class="space-y-2 rounded-lg border border-border p-3" data-testid="traces-open">
       <div class="flex items-center justify-between">
-        <h3 class="text-sm font-medium">{m.traces_trace({ id: data.open.trace.id })} · {when(data.open.trace.at)}</h3>
+        <h3 class="text-sm font-medium">{m.traces_trace({ id: data.open.trace.id })} · {when(data.open.trace.at)}{#if data.open.trace.userName ?? data.open.trace.userId} · {data.open.trace.userName ?? data.open.trace.userId}{/if}</h3>
         <a class="text-xs underline" href={closeHref}>{m.traces_close()}</a>
       </div>
       <table class="w-full text-left text-xs">
@@ -152,7 +166,7 @@
               {#each data.list.traces as t (t.id)}
                 <tr class="border-t border-border">
                   <td class="py-1 whitespace-nowrap">{when(t.at)}</td>
-                  <td>{t.who ?? '—'}</td>
+                  <td>{t.userName ?? t.userId ?? t.who ?? '—'}{#if t.userId && t.who}<span class="text-foreground/60"> · {t.who}</span>{/if}</td>
                   <td>{t.kind}</td>
                   <td class="[overflow-wrap:anywhere]">{t.name ?? '—'}</td>
                   <td>{t.steps}</td>

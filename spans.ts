@@ -20,6 +20,8 @@ export type Span = {
   name: string | null
   /** Who started it, as far as the row says: a person, an agent, a co-worker, a job, ee. */
   who: string | null
+  /** The member the row names (ctx.traces userId), null when it names none. */
+  userId: string | null
   at: string
   durationMs: number | null
   outcome: SpanOutcome
@@ -41,6 +43,10 @@ export type TraceSummary = {
   endedAt: string
   durationMs: number
   who: string | null
+  /** The member who started it (the root span's, else the first span naming one). */
+  userId: string | null
+  /** Their name as the directory has it now (traces.list fills it); null without a userId. */
+  userName: string | null
   kind: TraceSourceName
   name: string | null
   steps: number
@@ -74,6 +80,7 @@ export function toSpan(r: TraceSourceRow): Span {
   const base = {
     id: `${r.source}:${r.localId}`,
     kind: r.source,
+    userId: r.userId,
     at: r.at.toISOString(),
     durationMs: 'durationMs' in r ? r.durationMs : null,
     outcome: outcomeOf(r),
@@ -142,6 +149,8 @@ export function summarize(id: string, rows: readonly TraceSourceRow[]): TraceSum
     endedAt: new Date(end).toISOString(),
     durationMs: end - start,
     who: root.who ?? spans.find((s) => s.who)?.who ?? null,
+    userId: root.userId ?? spans.find((s) => s.userId)?.userId ?? null,
+    userName: null,
     kind: root.kind,
     name: root.name,
     steps: spans.length,
