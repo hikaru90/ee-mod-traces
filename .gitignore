@@ -1,3 +1,5 @@
 node_modules/
 dist/
 .core/
+.vitest-attachments/
+__screenshots__/
