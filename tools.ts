@@ -51,15 +51,29 @@ const answer =
   }
 
 function deprecatedTools(db: () => Promise<LegacyDb>): ToolDescriptor[] {
-  const empty = z.object({}).passthrough()
-  const write = (name: string, summary: string, did: string): ToolDescriptor => ({
+  // The exact 1.x shapes (contracts/core-api.lock.json): a deprecated tool keeps its input and audit class.
+  const empty = z.object({}).strict()
+  const settingsSetInput = z
+    .object({
+      enabled: z.boolean(),
+      withdraw: z.boolean().default(false).describe('when switching off: also delete everything sent from the hub'),
+    })
+    .strict()
+  const withdrawInput = z.object({ batch_id: z.uuid().nullable().default(null).describe('one batch, or null for everything sent') }).strict()
+  const write = (
+    name: string,
+    summary: string,
+    did: string,
+    auditClass: 'mutate' | 'external',
+    inputSchema: z.ZodType,
+  ): ToolDescriptor => ({
     name,
     module: TRACES_MODULE_ID,
     summary: `${DEPRECATED}${summary} Always refused: ${tracesMessages.t('traces_sharing_removed', 'en')}`,
-    auditClass: 'mutate',
+    auditClass,
     // Never reached (the handler always refuses), but the kernel requires every non-read tool to say what it did.
     activity: () => did,
-    inputSchema: empty,
+    inputSchema,
     permission: { roles: ['owner', 'admin'] },
     handler: refuse,
   })
@@ -102,9 +116,9 @@ function deprecatedTools(db: () => Promise<LegacyDb>): ToolDescriptor[] {
       permission: { roles: ['owner', 'admin', 'agent'] },
       handler: async (ctx) => ({ notice: null, removed: sharingRemoved(await toolLocale(ctx)) }),
     },
-    write('traces.settings_set', 'Switched sharing on or off.', 'Changed the traces sharing setting'),
-    write('traces.withdraw', 'Deleted sent batches from the makers’ hub.', 'Withdrew sent traces'),
-    write('traces.notice_seen', 'Marked the sharing notice seen.', 'Marked the traces notice seen'),
+    write('traces.settings_set', 'Switched sharing on or off.', 'Changed the traces sharing setting', 'external', settingsSetInput),
+    write('traces.withdraw', 'Deleted sent batches from the makers’ hub.', 'Withdrew sent traces', 'external', withdrawInput),
+    write('traces.notice_seen', 'Marked the sharing notice seen.', 'Marked the traces notice seen', 'mutate', empty),
   ]
 }
 
