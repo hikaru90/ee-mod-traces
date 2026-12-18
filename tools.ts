@@ -52,11 +52,13 @@ const answer =
 
 function deprecatedTools(db: () => Promise<LegacyDb>): ToolDescriptor[] {
   const empty = z.object({}).passthrough()
-  const write = (name: string, summary: string): ToolDescriptor => ({
+  const write = (name: string, summary: string, did: string): ToolDescriptor => ({
     name,
     module: TRACES_MODULE_ID,
     summary: `${DEPRECATED}${summary} Always refused: ${tracesMessages.t('traces_sharing_removed', 'en')}`,
     auditClass: 'mutate',
+    // Never reached (the handler always refuses), but the kernel requires every non-read tool to say what it did.
+    activity: () => did,
     inputSchema: empty,
     permission: { roles: ['owner', 'admin'] },
     handler: refuse,
@@ -100,9 +102,9 @@ function deprecatedTools(db: () => Promise<LegacyDb>): ToolDescriptor[] {
       permission: { roles: ['owner', 'admin', 'agent'] },
       handler: async (ctx) => ({ notice: null, removed: sharingRemoved(await toolLocale(ctx)) }),
     },
-    write('traces.settings_set', 'Switched sharing on or off.'),
-    write('traces.withdraw', 'Deleted sent batches from the makers’ hub.'),
-    write('traces.notice_seen', 'Marked the sharing notice seen.'),
+    write('traces.settings_set', 'Switched sharing on or off.', 'Changed the traces sharing setting'),
+    write('traces.withdraw', 'Deleted sent batches from the makers’ hub.', 'Withdrew sent traces'),
+    write('traces.notice_seen', 'Marked the sharing notice seen.', 'Marked the traces notice seen'),
   ]
 }
 

@@ -71,3 +71,14 @@ describe('traces.* tools (plan hubs-to-cloud.md P5)', () => {
     expect(await tools.get('traces.notice_get')!.handler(de, {})).toEqual({ notice: null, removed: sharingRemoved('de') })
   })
 })
+
+describe('traces.* activity (the kernel refuses a non-read tool without one)', () => {
+  it('every non-read tool, the deprecated refused writes included, says in plain words what it did', () => {
+    const writes = [...tools.values()].filter((t) => t.auditClass !== 'read')
+    expect(writes.map((t) => t.name).sort()).toEqual(['traces.notice_seen', 'traces.settings_set', 'traces.withdraw'])
+    for (const t of writes) {
+      expect(typeof t.activity, t.name).toBe('function')
+      expect(t.activity!({}, undefined).trim().length, t.name).toBeGreaterThan(0)
+    }
+  })
+})
