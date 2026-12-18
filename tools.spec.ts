@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolContext } from 'eigen-sdk/official'
 import { NAMES, ROWS } from './fixtures'
-import { SHARING_REMOVED, type LegacyDb } from './legacy'
+import { bindTestHost, bindTestReaderLocale } from 'eigen-sdk/official/test-kernel'
+import { sharingRemoved, type LegacyDb } from './legacy'
 import { TRACES_DEPRECATED_TOOL_NAMES, TRACES_TOOL_NAMES } from './manifest'
 import { rowsReader } from './testing'
 import { createTracesTools } from './tools'
@@ -17,6 +18,9 @@ const chain = (rows: unknown[]) => {
 }
 const legacyDb = { select: (cols?: unknown) => chain(cols ? [{ lastSentAt: BATCH.sentAt }] : [BATCH]) } as unknown as LegacyDb
 
+bindTestHost()
+bindTestReaderLocale('en', { people: { 'admin-de': 'de' } })
+
 const ctx = { principal: { id: 'admin-1', kind: 'human', roles: ['admin', 'member'] } } as unknown as ToolContext
 const tools = new Map(createTracesTools({ reader: () => rowsReader(ROWS), names: NAMES, legacyDb: async () => legacyDb, now: () => new Date('2026-12-11T00:00:00Z') }).map((t) => [t.name, t]))
 
@@ -31,14 +35,14 @@ describe('traces.* tools (plan hubs-to-cloud.md P5)', () => {
 
   it('the deprecated 1.x writes always refuse; retry_failed (never released) is gone', async () => {
     for (const n of ['traces.settings_set', 'traces.withdraw', 'traces.notice_seen'])
-      await expect(tools.get(n)!.handler(ctx, { enabled: true })).rejects.toThrow(SHARING_REMOVED)
+      await expect(tools.get(n)!.handler(ctx, { enabled: true })).rejects.toThrow(sharingRemoved('en'))
     expect(tools.has('traces.retry_failed')).toBe(false)
   })
 
   it('the deprecated 1.x reads answer honestly from the old tables: sharing is off for good', async () => {
-    expect(await tools.get('traces.settings_get')!.handler(ctx, {})).toEqual({ enabled: false, removed: SHARING_REMOVED, lastSentAt: '2026-11-20T00:01:00.000Z' })
-    expect(await tools.get('traces.notice_get')!.handler(ctx, {})).toEqual({ notice: null, removed: SHARING_REMOVED })
-    expect(await tools.get('traces.sent_list')!.handler(ctx, {})).toMatchObject({ removed: SHARING_REMOVED, batches: [{ id: BATCH.id, state: 'sent', spanCount: 2 }] })
+    expect(await tools.get('traces.settings_get')!.handler(ctx, {})).toEqual({ enabled: false, removed: sharingRemoved('en'), lastSentAt: '2026-11-20T00:01:00.000Z' })
+    expect(await tools.get('traces.notice_get')!.handler(ctx, {})).toEqual({ notice: null, removed: sharingRemoved('en') })
+    expect(await tools.get('traces.sent_list')!.handler(ctx, {})).toMatchObject({ removed: sharingRemoved('en'), batches: [{ id: BATCH.id, state: 'sent', spanCount: 2 }] })
     expect(await tools.get('traces.sent_get')!.handler(ctx, { id: BATCH.id })).toMatchObject({ body: { v: 1 } })
   })
 
@@ -55,5 +59,15 @@ describe('traces.* tools (plan hubs-to-cloud.md P5)', () => {
   it('refuses unknown input', async () => {
     await expect(tools.get('traces.list')!.handler(ctx, { limit: 0 })).rejects.toThrow()
     await expect(tools.get('traces.get')!.handler(ctx, { id: 'r1' })).rejects.toThrow()
+  })
+
+  it('refuses and answers in the caller’s language (toolLocale)', async () => {
+    const de = { principal: { id: 'admin-de', kind: 'human', roles: ['admin', 'member'] } } as unknown as ToolContext
+    await expect(tools.get('traces.withdraw')!.handler(de, {})).rejects.toThrow(sharingRemoved('de'))
+    expect(sharingRemoved('de')).toMatch(/nicht mehr geteilt/)
+    await expect(tools.get('traces.stats')!.handler(de, { since: '2026-01-01T00:00:00Z' })).rejects.toThrow('Ein Zeitraum umfasst höchstens 90 Tage.')
+    await expect(tools.get('traces.stats')!.handler(ctx, { since: '2026-01-01T00:00:00Z' })).rejects.toMatchObject({ code: 'invalid_input', message: 'A period is at most 90 days.' })
+    await expect(tools.get('traces.get')!.handler(de, { id: 'nope', at: '2026-12-10T10:00:00.000Z' })).rejects.toMatchObject({ code: 'data_not_found', message: 'Kein Trace nope um 2026-12-10T10:00:00.000Z.' })
+    expect(await tools.get('traces.notice_get')!.handler(de, {})).toEqual({ notice: null, removed: sharingRemoved('de') })
   })
 })

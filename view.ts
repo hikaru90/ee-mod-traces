@@ -1,3 +1,5 @@
+import type { Locale } from 'eigen-sdk/official'
+import { tracesMessages } from './messages'
 import type { BoxTraceServices, TraceSourceName, TraceSourceRow } from 'eigen-sdk/official'
 import {
   groupTraces,
@@ -35,15 +37,24 @@ export type TraceReader = Pick<BoxTraceServices, 'read'>
 /** Member names by user id (ctx.directory: members, then former members as they read now). */
 export type MemberNames = () => Promise<ReadonlyMap<string, string>>
 
+/** A refusal of the traces reads: a catalog key (en/de); the message is English until `in(locale)` writes it for the reader. */
 export class TracesError extends Error {
   constructor(
     readonly code: 'invalid_period' | 'not_found',
-    message: string,
+    readonly key: TracesErrorKey,
+    readonly params: Record<string, string | number> = {},
+    locale: Locale = 'en',
   ) {
-    super(message)
+    super(tracesMessages.t(key, locale, params))
     this.name = 'TracesError'
   }
+
+  in(locale: Locale): TracesError {
+    return new TracesError(this.code, this.key, this.params, locale)
+  }
 }
+
+export type TracesErrorKey = 'traces_err_iso' | 'traces_err_order' | 'traces_err_max_days' | 'traces_err_at' | 'traces_err_not_found' | 'traces_err_no_batch'
 
 export type Period = { since: Date; until: Date }
 
@@ -51,9 +62,9 @@ export type Period = { since: Date; until: Date }
 export function periodOf(input: { since?: string | null; until?: string | null }, now: Date): Period {
   const until = input.until ? new Date(input.until) : now
   const since = input.since ? new Date(input.since) : new Date(until.getTime() - DEFAULT_PERIOD_DAYS * DAY)
-  if (Number.isNaN(until.getTime()) || Number.isNaN(since.getTime())) throw new TracesError('invalid_period', 'since and until must be ISO times.')
-  if (since >= until) throw new TracesError('invalid_period', 'since must be before until.')
-  if (until.getTime() - since.getTime() > MAX_PERIOD_DAYS * DAY) throw new TracesError('invalid_period', `A period is at most ${MAX_PERIOD_DAYS} days.`)
+  if (Number.isNaN(until.getTime()) || Number.isNaN(since.getTime())) throw new TracesError('invalid_period', 'traces_err_iso')
+  if (since >= until) throw new TracesError('invalid_period', 'traces_err_order')
+  if (until.getTime() - since.getTime() > MAX_PERIOD_DAYS * DAY) throw new TracesError('invalid_period', 'traces_err_max_days', { days: MAX_PERIOD_DAYS })
   return { since, until }
 }
 
@@ -119,10 +130,10 @@ export async function listTraces(
 
 export async function getTrace(reader: TraceReader, names: MemberNames, input: { id: string; at: string }): Promise<{ trace: TraceSummary; spans: Span[] }> {
   const at = new Date(input.at)
-  if (Number.isNaN(at.getTime())) throw new TracesError('invalid_period', 'at must be an ISO time (the trace’s start, as traces.list gives it).')
+  if (Number.isNaN(at.getTime())) throw new TracesError('invalid_period', 'traces_err_at')
   const { rows } = await readPeriod(reader, { since: new Date(at.getTime() - GET_BEFORE_MS), until: new Date(at.getTime() + GET_AFTER_MS) })
   const mine = groupTraces(rows).get(input.id)
-  if (!mine) throw new TracesError('not_found', `No trace ${input.id} around ${input.at}.`)
+  if (!mine) throw new TracesError('not_found', 'traces_err_not_found', { id: input.id, at: input.at })
   const trace = summarize(input.id, mine)
   if (trace.userId) trace.userName = (await names()).get(trace.userId) ?? null
   return { trace, spans: spanTree(mine) }

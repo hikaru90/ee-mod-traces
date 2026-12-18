@@ -16,7 +16,10 @@
    * is and how it works goes in `info`: a "?" button next to the title opens
    * it on demand (Contribute 19fc700d, b732961f), never a block on the page. Every area page in the shell uses it. `part` (the area's
    * module id) puts the part's mark — its icon on its website colour — next
-   * to the title, as on the dashboard's module cards.
+   * to the title, as on the dashboard's module cards. `lead` is an area's
+   * primary switch (Email's Mailbox | Studio): its own row, left-aligned under
+   * the title; with it the tabs go quiet (`tabsStyle: 'underline'`) so they
+   * read as the second level.
    */
   let {
     title,
@@ -26,7 +29,9 @@
     infoLabel,
     status,
     actions,
+    lead,
     tabs,
+    tabsStyle = 'pills',
     current,
     navLabel,
     navTestId,
@@ -39,6 +44,8 @@
     infoLabel?: string
     status?: { label: string; on: boolean } | null
     actions?: Snippet
+    lead?: Snippet
+    tabsStyle?: 'pills' | 'underline'
     tabs?: readonly Pick<AreaTab, 'id' | 'label' | 'href'>[]
     current?: string | null
     navLabel?: string
@@ -74,7 +81,31 @@
       </div>
     {/if}
   </div>
-  {#if tabs && tabs.length > 0}
+  {#if lead}
+    <div class="mt-5 flex min-w-0 flex-wrap items-center gap-3" data-testid="page-lead">
+      {@render lead()}
+    </div>
+  {/if}
+  {#if tabs && tabs.length > 0 && tabsStyle === 'underline'}
+    <!-- Second level under a lead switch: plain text tabs on a hairline, the current one underlined. -->
+    <nav
+      class="mt-4 flex max-w-full gap-4 overflow-x-auto border-b border-border"
+      aria-label={navLabel ?? m.nav_page_sections({ title })}
+      data-testid={navTestId}
+    >
+      {#each tabs as tab (tab.id)}
+        <a
+          href={appHref(tab.href)}
+          aria-current={current === tab.id ? 'page' : undefined}
+          data-testid={tabTestId(tab.id)}
+          class="-mb-px shrink-0 border-b-2 pt-1 pb-2 text-[13px] whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring {current ===
+          tab.id
+            ? 'border-foreground font-medium text-foreground'
+            : 'border-transparent text-muted-foreground hover:text-foreground'}">{tab.label}</a
+        >
+      {/each}
+    </nav>
+  {:else if tabs && tabs.length > 0}
     <!-- Controls are pills: a pill track, the current tab the white pill on it. -->
     <nav
       class="mt-5 flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-full bg-muted p-1"

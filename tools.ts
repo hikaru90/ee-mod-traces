@@ -1,8 +1,9 @@
 import { z } from 'zod'
-import type { ToolDescriptor } from 'eigen-sdk/official'
+import { toolLocale, toolRefusal, type ToolContext, type ToolDescriptor } from 'eigen-sdk/official'
 import { TRACES_MODULE_ID } from './manifest'
-import { legacySentGet, legacySentList, legacySettingsGet, SHARING_REMOVED, SharingRemovedError, type LegacyDb } from './legacy'
-import { getTrace, listTraces, TRACE_SOURCES, traceStats, type MemberNames, type TraceReader } from './view'
+import { legacySentGet, legacySentList, legacySettingsGet, sharingRemoved, type LegacyDb } from './legacy'
+import { tracesMessages } from './messages'
+import { getTrace, listTraces, TRACE_SOURCES, TracesError, traceStats, type MemberNames, type TraceReader } from './view'
 
 /**
  * traces.* kernel tools (plan hubs-to-cloud.md P5): the company's own traces, read on its own box and
@@ -32,16 +33,29 @@ const ROLES = { roles: ['owner', 'admin'] }
 
 /** The 1.x sharing tools, kept deprecated for the contract window (legacy.ts): honest reads, refused writes, no UI. */
 const DEPRECATED = 'Deprecated: sharing product signals was removed (traces are never sent anywhere); use traces.list / traces.get / traces.stats. '
-const refuse = async (): Promise<never> => {
-  throw new SharingRemovedError()
+const refuse = async (ctx: ToolContext): Promise<never> => {
+  throw toolRefusal('invalid_input', sharingRemoved(await toolLocale(ctx)), { removed: true })
 }
+
+/** A traces read in the caller's language: its refusals become the kernel's, written for whoever asked. */
+const answer =
+  <T>(read: (ctx: ToolContext, input: unknown) => Promise<T>) =>
+  async (ctx: ToolContext, input: unknown): Promise<T> => {
+    try {
+      return await read(ctx, input)
+    } catch (err) {
+      if (!(err instanceof TracesError)) throw err
+      const message = err.in(await toolLocale(ctx)).message
+      throw toolRefusal(err.code === 'not_found' ? 'data_not_found' : 'invalid_input', message)
+    }
+  }
 
 function deprecatedTools(db: () => Promise<LegacyDb>): ToolDescriptor[] {
   const empty = z.object({}).passthrough()
   const write = (name: string, summary: string): ToolDescriptor => ({
     name,
     module: TRACES_MODULE_ID,
-    summary: `${DEPRECATED}${summary} Always refused: ${SHARING_REMOVED}`,
+    summary: `${DEPRECATED}${summary} Always refused: ${tracesMessages.t('traces_sharing_removed', 'en')}`,
     auditClass: 'mutate',
     inputSchema: empty,
     permission: { roles: ['owner', 'admin'] },
@@ -57,7 +71,7 @@ function deprecatedTools(db: () => Promise<LegacyDb>): ToolDescriptor[] {
       auditClass: 'read',
       inputSchema: sentListInput,
       permission: { roles: ['owner', 'admin', 'agent'] },
-      handler: async (_ctx, input) => legacySentList(await db(), sentListInput.parse(input).limit),
+      handler: answer(async (ctx, input) => legacySentList(await db(), sentListInput.parse(input).limit, await toolLocale(ctx))),
     },
     {
       name: 'traces.sent_get',
@@ -66,7 +80,7 @@ function deprecatedTools(db: () => Promise<LegacyDb>): ToolDescriptor[] {
       auditClass: 'read',
       inputSchema: sentGetInput,
       permission: { roles: ['owner', 'admin', 'agent'] },
-      handler: async (_ctx, input) => legacySentGet(await db(), sentGetInput.parse(input).id),
+      handler: answer(async (ctx, input) => legacySentGet(await db(), sentGetInput.parse(input).id, await toolLocale(ctx))),
     },
     {
       name: 'traces.settings_get',
@@ -75,7 +89,7 @@ function deprecatedTools(db: () => Promise<LegacyDb>): ToolDescriptor[] {
       auditClass: 'read',
       inputSchema: empty,
       permission: { roles: ['owner', 'admin', 'agent'] },
-      handler: async () => legacySettingsGet(await db()),
+      handler: async (ctx) => legacySettingsGet(await db(), await toolLocale(ctx)),
     },
     {
       name: 'traces.notice_get',
@@ -84,7 +98,7 @@ function deprecatedTools(db: () => Promise<LegacyDb>): ToolDescriptor[] {
       auditClass: 'read',
       inputSchema: empty,
       permission: { roles: ['owner', 'admin', 'agent'] },
-      handler: async () => ({ notice: null, removed: SHARING_REMOVED }),
+      handler: async (ctx) => ({ notice: null, removed: sharingRemoved(await toolLocale(ctx)) }),
     },
     write('traces.settings_set', 'Switched sharing on or off.'),
     write('traces.withdraw', 'Deleted sent batches from the makers’ hub.'),
@@ -107,7 +121,7 @@ export function createTracesTools(opts: { reader: () => TraceReader; names: Memb
       auditClass: 'read',
       inputSchema: listInput,
       permission: ROLES,
-      handler: async (_ctx, input) => listTraces(opts.reader(), opts.names, listInput.parse(input), now()),
+      handler: answer(async (_ctx, input) => listTraces(opts.reader(), opts.names, listInput.parse(input), now())),
     },
     {
       name: 'traces.get',
@@ -116,7 +130,7 @@ export function createTracesTools(opts: { reader: () => TraceReader; names: Memb
       auditClass: 'read',
       inputSchema: getInput,
       permission: ROLES,
-      handler: async (_ctx, input) => getTrace(opts.reader(), opts.names, getInput.parse(input)),
+      handler: answer(async (_ctx, input) => getTrace(opts.reader(), opts.names, getInput.parse(input))),
     },
     {
       name: 'traces.stats',
@@ -126,7 +140,7 @@ export function createTracesTools(opts: { reader: () => TraceReader; names: Memb
       auditClass: 'read',
       inputSchema: statsInput,
       permission: ROLES,
-      handler: async (_ctx, input) => traceStats(opts.reader(), statsInput.parse(input), now()),
+      handler: answer(async (_ctx, input) => traceStats(opts.reader(), statsInput.parse(input), now())),
     },
     ...deprecatedTools(opts.legacyDb),
   ]

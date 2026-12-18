@@ -1,6 +1,7 @@
 import type { PageServerLoad } from 'eigen-sdk/official/ui/types'
 import { randomUUID } from 'node:crypto'
-import { pageHost } from 'eigen-sdk/official'
+import { pageHost, readerLocale, toolErrorCode } from 'eigen-sdk/official'
+import { tracesMessages } from '../../../../messages'
 import { requireCompanyManager } from '../../../../members'
 import type { Span, TraceSummary } from '../../../../spans'
 import type { TraceStats } from '../../../../view'
@@ -12,7 +13,6 @@ import type { TraceStats } from '../../../../view'
  * admin; filters are the query string (a GET form), so every view is a link.
  */
 
-const REASON = 'Only the owner or an admin can see the company’s traces.'
 const FILTERS = ['since', 'until', 'user_id', 'who', 'kind', 'outcome'] as const
 
 /** A date input (YYYY-MM-DD) or an ISO time → an ISO time; a day's `until` is the end of that day. */
@@ -22,8 +22,10 @@ function isoOf(v: string | null, endOfDay: boolean): string | null {
   return v
 }
 
-export const load = (async ({ locals, url }) => {
-  const { user } = await requireCompanyManager(locals, REASON)
+export const load = (async (event) => {
+  const { locals, url } = event
+  const locale = await readerLocale(event)
+  const { user } = await requireCompanyManager(locals, tracesMessages.t('traces_only_managers', locale))
   const m = await pageHost().member(user.id)
   const run = <T>(tool: string, input: unknown) =>
     pageHost().run(tool, input, { principal: { id: user.id, kind: 'human', roles: m!.roles }, requestId: randomUUID() }) as Promise<T>
@@ -47,6 +49,7 @@ export const load = (async ({ locals, url }) => {
       ...pageHost().errorReport(err, {
         attempted: 'Reading the company’s traces (Settings → Company → Traces)',
         input: { ...q, trace: traceId, at: traceAt },
+        plain: (e) => (toolErrorCode(e) !== null && e instanceof Error ? e.message : tracesMessages.t('traces_err_generic', locale)),
         nextSteps: ['traces.stats / traces.list / traces.get (ee-mod-traces view.ts) failed; the sentence says why (a period is at most 90 days, since before until).'],
       }),
     }

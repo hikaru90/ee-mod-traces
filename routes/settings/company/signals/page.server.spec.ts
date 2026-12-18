@@ -3,7 +3,11 @@ import type { MemberRole } from 'eigen-sdk/official'
 import { NAMES, ROWS, T0 } from '../../../../fixtures'
 import { bindTestPageHost, rowsReader } from '../../../../testing'
 import { createTracesTools } from '../../../../tools'
+import { bindTestHost, bindTestReaderLocale } from 'eigen-sdk/official/test-kernel'
 import { load } from './+page.server'
+
+bindTestHost()
+bindTestReaderLocale('en', { people: { 'u-de': 'de' } })
 
 const roleMock = vi.fn(async (_id: string): Promise<MemberRole | null> => 'admin')
 const tools = new Map(createTracesTools({ reader: () => rowsReader(ROWS), names: NAMES, legacyDb: async () => { throw new Error('not read by the page') }, now: () => new Date('2026-12-11T00:00:00Z') }).map((t) => [t.name, t]))
@@ -15,7 +19,7 @@ bindTestPageHost(
     return tools.get(tool)!.handler({ principal: { id: 'u1', kind: 'human', roles: ['admin'] } } as never, input)
   },
 )
-const ev = (search = '') => ({ locals: { user: { id: 'u1' } }, url: new URL(`http://x/settings/company/signals${search}`) })
+const ev = (search = '', id = 'u1') => ({ request: new Request('http://x/'), locals: { user: { id } }, url: new URL(`http://x/settings/company/signals${search}`) })
 
 describe('Settings → Company → Traces (plan hubs-to-cloud.md P5)', () => {
   beforeEach(() => {
@@ -45,6 +49,7 @@ describe('Settings → Company → Traces (plan hubs-to-cloud.md P5)', () => {
 
   it('a member is refused', async () => {
     roleMock.mockResolvedValue('member')
-    await expect(load(ev() as never)).rejects.toMatchObject({ status: 403 })
+    await expect(load(ev() as never)).rejects.toMatchObject({ status: 403, body: { message: 'Only the owner or an admin can see the company’s traces.' } })
+    await expect(load(ev('', 'u-de') as never)).rejects.toMatchObject({ status: 403, body: { message: 'Nur die Inhaberin oder der Inhaber oder ein Admin kann die Traces der Firma sehen.' } })
   })
 })

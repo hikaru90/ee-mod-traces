@@ -166,7 +166,7 @@
               {#each data.list.traces as t (t.id)}
                 <tr class="border-t border-border">
                   <td class="py-1 whitespace-nowrap">{when(t.at)}</td>
-                  <td>{t.userName ?? t.userId ?? t.who ?? '—'}{#if t.userId && t.who}<span class="text-foreground/60"> · {t.who}</span>{/if}</td>
+                  <td>{t.userName ?? t.userId ?? t.who ?? '—'}{#if t.userId && t.who}<span class="text-foreground/60">{' · '}{t.who}</span>{/if}</td>
                   <td>{t.kind}</td>
                   <td class="[overflow-wrap:anywhere]">{t.name ?? '—'}</td>
                   <td>{t.steps}</td>
