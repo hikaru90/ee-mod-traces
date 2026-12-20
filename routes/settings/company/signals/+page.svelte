@@ -109,7 +109,7 @@
         {#each OUTCOMES as o (o)}<option value={o} selected={data.filters.outcome === o}>{OUTCOME_WORDS[o]()}</option>{/each}
       </select>
     </label>
-    <Button type="submit" size="sm" variant="outline">{m.traces_apply()}</Button>
+    <Button type="submit" variant="outline">{m.traces_apply()}</Button>
   </form>
 
   {#if data.error}
