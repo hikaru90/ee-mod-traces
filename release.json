@@ -1,6 +1,11 @@
 {
   "id": "traces",
-  "version": "2.0.3",
+  "version": "2.1.0",
   "coreApi": "^1.12.0",
-  "mounts": [{ "prefix": "/settings/company/signals", "kind": "page" }]
+  "mounts": [
+    {
+      "prefix": "/settings/company/signals",
+      "kind": "page"
+    }
+  ]
 }
