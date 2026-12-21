@@ -22,6 +22,9 @@
     label: string
     href?: string
     icon?: Component<{ class?: string; 'aria-hidden'?: boolean | 'true' }>
+    /** A marker after the label (e.g. a shared view's people icon), named by `iconEndLabel` for screen readers. */
+    iconEnd?: Component<{ class?: string; 'aria-hidden'?: boolean | 'true' }>
+    iconEndLabel?: string
     title?: string
     /** Runs on a link click before navigation (e.g. remember a choice in a cookie). */
     onclick?: () => void
@@ -41,6 +44,7 @@
     role = 'nav',
     resolved = false,
     fill = false,
+    iconOnly = false,
     trailing,
     class: className = '',
   }: {
@@ -59,6 +63,9 @@
     resolved?: boolean
     /** Full width, the items sharing it equally (a segmented control over a panel). */
     fill?: boolean
+    /** Icon-only items (a tight menu, e.g. the profile menu's theme switch): square 24px items, each label kept for
+     *  screen readers and as the tooltip. Every item needs an `icon`. */
+    iconOnly?: boolean
     trailing?: Snippet
     class?: string
   } = $props()
@@ -84,7 +91,7 @@
 
   // One size (owner 2026-12-21, The kit): the track is a control (--control-h, 32px), its items xs controls
   // (--control-h-xs, 24px) — the same heights as the buttons beside it.
-  const itemSize = 'h-(--control-h-xs) px-3 text-xs gap-1.5'
+  const itemSize = $derived(iconOnly ? 'size-(--control-h-xs) text-xs' : 'h-(--control-h-xs) px-3 text-xs gap-1.5')
   const iconSize = 'size-(--icon-xs)'
   const COUNT_TONE = { default: '', destructive: 'text-destructive', primary: 'text-primary' } as const
 
@@ -107,7 +114,8 @@
 {#snippet body(tab: Item)}
   {#if tab.icon}<tab.icon class={iconSize} aria-hidden="true" />{/if}
   <!-- The ::after twin (medium weight, zero height, invisible) fixes the width for both weights; text stays single. -->
-  <span class="pill-tabs-label" data-label={tab.label}>{tab.label}</span>
+  {#if iconOnly && tab.icon}<span class="sr-only">{tab.label}</span>{:else}<span class="pill-tabs-label" data-label={tab.label}>{tab.label}</span>{/if}
+  {#if tab.iconEnd}<tab.iconEnd class="{iconSize} opacity-70" aria-hidden="true" />{#if tab.iconEndLabel}<span class="sr-only">{tab.iconEndLabel}</span>{/if}{/if}
   {#if tab.count !== undefined}<span class="type-mono {COUNT_TONE[tab.countTone ?? 'default']}">{tab.count}</span>{/if}
 {/snippet}
 
@@ -132,7 +140,7 @@
         aria-current={on ? 'page' : undefined}
         data-pill-on={on ? '' : undefined}
         data-testid={tabTestId(tab.id)}
-        title={tab.title}
+        title={tab.title ?? (iconOnly ? tab.label : undefined)}
         onclick={tab.onclick}
         class={cls}>{@render body(tab)}</a
       >
@@ -149,7 +157,7 @@
         disabled={tab.disabled}
         data-pill-on={on ? '' : undefined}
         data-testid={tabTestId(tab.id)}
-        title={tab.title}
+        title={tab.title ?? (iconOnly ? tab.label : undefined)}
         onclick={() => onselect?.(tab.id)}
         class={cls}>{@render body(tab)}</button
       >
