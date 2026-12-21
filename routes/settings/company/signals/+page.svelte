@@ -2,7 +2,7 @@
   /* eslint-disable svelte/no-navigation-without-resolve -- the app has no base path (svelte.config.js paths): these are the resolved paths (+ a query string) */
   import type { load } from './+page.server'
   import { messageFns } from 'eigen-sdk/official'
-  import { Button, docTitle, ErrorNotice, uiLocale, type PageProps } from 'eigen-sdk/official/ui'
+  import { Button, docTitle, ErrorNotice, uiLocale, type PageProps, Heading, Text } from 'eigen-sdk/official/ui'
   import { tracesMessages } from '../../../../messages'
   import { STATS_DIMENSIONS, type Span, type SpanOutcome, type StatsDimension } from '../../../../spans'
   import { TRACE_SOURCES } from '../../../../view'
@@ -74,8 +74,8 @@
 <div class="space-y-5">
   <div>
     <a class="text-xs underline" href="/settings/company">{m.traces_back_company()}</a>
-    <h2 class="mt-1 text-base font-semibold tracking-tight">{m.traces_page_title()}</h2>
-    <p class="text-xs text-foreground/60">{m.traces_page_intro()}</p>
+    <Heading level={2} class="mt-1">{m.traces_page_title()}</Heading>
+    <Text as="p" size="small" tone="muted">{m.traces_page_intro()}</Text>
   </div>
 
   <form method="get" class="flex flex-wrap items-end gap-3 text-xs" data-testid="traces-filters">
@@ -132,7 +132,7 @@
   {#if data.open}
     <section class="space-y-2 rounded-lg border border-border p-3" data-testid="traces-open">
       <div class="flex items-center justify-between">
-        <h3 class="text-sm font-medium">{m.traces_trace({ id: data.open.trace.id })} · {when(data.open.trace.at)}{#if data.open.trace.userName ?? data.open.trace.userId} · {data.open.trace.userName ?? data.open.trace.userId}{/if}</h3>
+        <Heading level={3}>{m.traces_trace({ id: data.open.trace.id })} · {when(data.open.trace.at)}{#if data.open.trace.userName ?? data.open.trace.userId} · {data.open.trace.userName ?? data.open.trace.userId}{/if}</Heading>
         <a class="text-xs underline" href={closeHref}>{m.traces_close()}</a>
       </div>
       <table class="w-full text-left text-xs">
@@ -150,7 +150,7 @@
 
   {#if data.list}
     <section class="space-y-2">
-      <h3 class="text-sm font-medium">{m.traces_recent()} <span class="text-xs font-normal text-foreground/60">{m.traces_shown({ shown: data.list.traces.length, total: data.list.total })}</span></h3>
+      <Heading level={3}>{m.traces_recent()} <Text size="small" tone="muted">{m.traces_shown({ shown: data.list.traces.length, total: data.list.total })}</Text></Heading>
       {#if data.list.traces.length === 0}
         <p class="text-sm text-foreground/60" data-testid="traces-none">{m.traces_none()}</p>
       {:else}
@@ -188,7 +188,7 @@
     {#each STATS_DIMENSIONS as d (d)}
       {#if data.stats.by[d].length > 0}
         <section class="space-y-2" data-testid={`traces-by-${d}`}>
-          <h3 class="text-sm font-medium">{m.traces_by_title({ dimension: DIM_WORDS[d]() })}</h3>
+          <Heading level={3}>{m.traces_by_title({ dimension: DIM_WORDS[d]() })}</Heading>
           <div class="overflow-x-auto">
             <table class="w-full text-left text-xs">
               <thead class="text-foreground/60">
