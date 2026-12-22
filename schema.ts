@@ -56,7 +56,7 @@ export const traceBatch = pgTable(
   (t) => [index('trace_batch_created_idx').on(t.createdAt)],
 )
 
-/** Jev's verdict on an open value (T1b), one per distinct (field, value). */
+/** Clef's verdict on an open value (T1b), one per distinct (field, value). */
 export const traceValueVerdict = pgTable(
   'trace_value_verdict',
   {
