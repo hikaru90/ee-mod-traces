@@ -2,7 +2,7 @@
   /* eslint-disable svelte/no-navigation-without-resolve -- the app has no base path (svelte.config.js paths): these are the resolved paths (+ a query string) */
   import type { load } from './+page.server'
   import { messageFns } from 'eigen-sdk/official'
-  import { Button, docTitle, ErrorNotice, uiLocale, type PageProps, Heading, Text } from 'eigen-sdk/official/ui'
+  import { Button, docTitle, ErrorNotice, Input, Label, NativeSelect, uiLocale, type PageProps, Heading, Text } from 'eigen-sdk/official/ui'
   import { tracesMessages } from '../../../../messages'
   import { STATS_DIMENSIONS, type Span, type SpanOutcome, type StatsDimension } from '../../../../spans'
   import { TRACE_SOURCES } from '../../../../view'
@@ -78,37 +78,43 @@
     <Text as="p" size="small" tone="muted">{m.traces_page_intro()}</Text>
   </div>
 
-  <form method="get" class="flex flex-wrap items-end gap-3 text-xs" data-testid="traces-filters">
-    <label class="flex flex-col gap-1">{m.traces_since()}<input type="date" name="since" value={dateOnly(data.filters.since)} class="rounded border border-border bg-background px-2 py-1" /></label>
-    <label class="flex flex-col gap-1">{m.traces_until()}<input type="date" name="until" value={dateOnly(data.filters.until)} class="rounded border border-border bg-background px-2 py-1" /></label>
-    <label class="flex flex-col gap-1"
-      >{m.traces_person()}
-      <select name="user_id" class="rounded border border-border bg-background px-2 py-1">
+  <form method="get" class="flex flex-wrap items-end gap-3" data-testid="traces-filters">
+    <div class="flex flex-col gap-1.5">
+      <Label for="traces-since">{m.traces_since()}</Label>
+      <Input id="traces-since" type="date" name="since" value={dateOnly(data.filters.since)} />
+    </div>
+    <div class="flex flex-col gap-1.5">
+      <Label for="traces-until">{m.traces_until()}</Label>
+      <Input id="traces-until" type="date" name="until" value={dateOnly(data.filters.until)} />
+    </div>
+    <div class="flex flex-col gap-1.5">
+      <Label for="traces-person">{m.traces_person()}</Label>
+      <NativeSelect id="traces-person" name="user_id">
         <option value="">{m.traces_any()}</option>
         {#each people as [id, name] (id)}<option value={id} selected={data.filters.user_id === id}>{name}</option>{/each}
-      </select>
-    </label>
-    <label class="flex flex-col gap-1"
-      >{m.traces_who()}
-      <select name="who" class="rounded border border-border bg-background px-2 py-1">
+      </NativeSelect>
+    </div>
+    <div class="flex flex-col gap-1.5">
+      <Label for="traces-who">{m.traces_who()}</Label>
+      <NativeSelect id="traces-who" name="who">
         <option value="">{m.traces_any()}</option>
         {#each WHO as w (w)}<option value={w} selected={data.filters.who === w}>{w}</option>{/each}
-      </select>
-    </label>
-    <label class="flex flex-col gap-1"
-      >{m.traces_kind()}
-      <select name="kind" class="rounded border border-border bg-background px-2 py-1">
+      </NativeSelect>
+    </div>
+    <div class="flex flex-col gap-1.5">
+      <Label for="traces-kind">{m.traces_kind()}</Label>
+      <NativeSelect id="traces-kind" name="kind">
         <option value="">{m.traces_any()}</option>
         {#each TRACE_SOURCES as k (k)}<option value={k} selected={data.filters.kind === k}>{k}</option>{/each}
-      </select>
-    </label>
-    <label class="flex flex-col gap-1"
-      >{m.traces_outcome()}
-      <select name="outcome" class="rounded border border-border bg-background px-2 py-1">
+      </NativeSelect>
+    </div>
+    <div class="flex flex-col gap-1.5">
+      <Label for="traces-outcome">{m.traces_outcome()}</Label>
+      <NativeSelect id="traces-outcome" name="outcome">
         <option value="">{m.traces_any()}</option>
         {#each OUTCOMES as o (o)}<option value={o} selected={data.filters.outcome === o}>{OUTCOME_WORDS[o]()}</option>{/each}
-      </select>
-    </label>
+      </NativeSelect>
+    </div>
     <Button type="submit" variant="outline">{m.traces_apply()}</Button>
   </form>
 
